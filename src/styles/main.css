@@ -909,6 +909,57 @@ body.sapa-dark .sapa-radial-track {
   box-shadow: 0 12px 24px -14px rgba(15, 23, 42, 0.22);
 }
 
+/* === DASHBOARD HERO TYPEWRITER CURSOR === */
+@keyframes sapaCaretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.sapa-typewriter-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 3px;
+  vertical-align: -0.1em;
+  background-color: #93c5fd;
+  border-radius: 9999px;
+  animation: sapaCaretBlink 720ms ease-in-out infinite;
+  transition: opacity 420ms ease;
+}
+
+.sapa-typewriter-cursor.is-done {
+  animation: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sapa-typewriter-cursor {
+    display: none;
+  }
+}
+
+/* === FLOATING NON-INTRUSIVE EXAM TIME WARNING BANNER (LIGHT & DARK) === */
+.sapa-exam-time-toast-amber {
+  background: rgba(255, 251, 235, 0.96);
+  border-color: #fcd34d;
+  color: #78350f;
+}
+.sapa-exam-time-toast-rose {
+  background: rgba(255, 241, 242, 0.96);
+  border-color: #fda4af;
+  color: #881337;
+}
+body.sapa-dark .sapa-exam-time-toast-amber {
+  background: rgba(69, 26, 3, 0.94) !important;
+  border-color: rgba(251, 191, 36, 0.55) !important;
+  color: #fef3c7 !important;
+}
+body.sapa-dark .sapa-exam-time-toast-rose {
+  background: rgba(76, 5, 25, 0.94) !important;
+  border-color: rgba(251, 113, 133, 0.55) !important;
+  color: #ffe4e6 !important;
+}
+
 body.sapa-dark .sapa-kpi-indigo .sapa-kpi-num { color: #a5b4fc !important; }
 body.sapa-dark .sapa-kpi-cyan .sapa-kpi-num { color: #67e8f9 !important; }
 body.sapa-dark .sapa-kpi-violet .sapa-kpi-num { color: #c4b5fd !important; }
