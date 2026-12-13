@@ -1,7 +1,16 @@
 import { JENIS_SUMATIF_OPTIONS, QUESTION_TYPES, normalizeJenisSumatif } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, formatQuestionTypeBadge, showToast } from "../utils/formatters.js";
+import {
+  escapeHtml,
+  formatQuestionTypeBadge,
+  showToast,
+  getAssessmentEffectiveStatus,
+  getAssessmentSchedule,
+  saveLocalAssessmentSchedule,
+  toLocalDateTimeInputValue,
+  formatScheduleShortId
+} from "../utils/formatters.js";
 import { getAllowedClasses, getAllowedSubjects, getAllowedAssessmentsForStaff, getSubjectShortLabel } from "../utils/permissions.js";
 import { parseStructuredOptions } from "../utils/scoring.js";
 import { getClassKktpConfig } from "../utils/sasRekap.js";
@@ -179,10 +188,29 @@ function renderAssessmentPackageListPage() {
             : list
                 .map((a) => {
                   const qCount = state.data.questions.filter((q) => String(q.assessment_id) === String(a.id)).length;
+                  const eff = getAssessmentEffectiveStatus(a);
+                  const badgeCls =
+                    eff.state === "active"
+                      ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                      : eff.state === "scheduled"
+                      ? "bg-blue-100 text-blue-800 border-blue-200"
+                      : eff.state === "expired"
+                      ? "bg-rose-100 text-rose-700 border-rose-200"
+                      : "bg-amber-50 text-amber-800 border-amber-200";
+                  const dotCls =
+                    eff.state === "active"
+                      ? "bg-emerald-500 animate-pulse"
+                      : eff.state === "scheduled"
+                      ? "bg-blue-500 animate-pulse"
+                      : eff.state === "expired"
+                      ? "bg-rose-500"
+                      : "bg-amber-500";
                   return `
                     <div class="rounded-2xl border ${
-                      a.is_active
+                      eff.state === "active"
                         ? "border-emerald-300/90 border-l-4 border-l-emerald-500 ring-1 ring-emerald-500/15"
+                        : eff.state === "scheduled"
+                        ? "border-blue-300/90 border-l-4 border-l-blue-500 ring-1 ring-blue-500/10"
                         : "border-slate-200 border-l-4 border-l-amber-400/80 opacity-95"
                     } bg-white p-5 flex flex-col justify-between gap-4 shadow-2xs hover:shadow-md transition">
                       <div class="space-y-2.5">
@@ -190,14 +218,10 @@ function renderAssessmentPackageListPage() {
                           <span class="px-2.5 py-1 rounded-lg bg-blue-50 text-[#0B192C] border border-blue-200/70 text-[11px] font-bold">
                             ${escapeHtml(a.mata_pelajaran)}
                           </span>
-                          <button type="button" data-toggle-asm-active="${a.id}" title="Klik untuk ubah status"
-                            class="sapa-badge-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
-                              a.is_active
-                                ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-                                : "bg-amber-50 text-amber-800 border-amber-200"
-                            }">
-                            <span class="w-1.5 h-1.5 rounded-full ${a.is_active ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}"></span>
-                            <span>${a.is_active ? "Aktif" : "Nonaktif"}</span>
+                          <button type="button" data-toggle-asm-active="${a.id}" title="Klik untuk ubah status aktif/nonaktif"
+                            class="sapa-badge-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${badgeCls}">
+                            <span class="w-1.5 h-1.5 rounded-full ${dotCls}"></span>
+                            <span>${escapeHtml(eff.label)}</span>
                           </button>
                         </div>
                         <h3 class="text-sm sm:text-base font-extrabold text-slate-900 leading-snug">${escapeHtml(a.judul)}</h3>
@@ -206,6 +230,18 @@ function renderAssessmentPackageListPage() {
                           <div>Kelas: <strong class="text-slate-700">${escapeHtml(a.kelas_target || "Semua Kelas")}</strong></div>
                           <div>Semester ${escapeHtml(a.semester || "1")} &bull; ${escapeHtml(a.tahun_pelajaran || "2026/2027")}</div>
                         </div>
+                        ${
+                          eff.hasSchedule
+                            ? `<div class="px-2.5 py-1.5 rounded-xl bg-blue-50/70 border border-blue-200/70 text-[11px] text-blue-900 space-y-0.5">
+                                <div class="font-bold flex items-center gap-1.5">
+                                  <i data-lucide="calendar-clock" class="w-3.5 h-3.5 text-[#2563EB]"></i>
+                                  <span>Jadwal Otomatis:</span>
+                                </div>
+                                ${eff.startIso ? `<div>Mulai: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
+                                ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
+                              </div>`
+                            : ""
+                        }
                         <div class="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold">
                           <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">${qCount} Butir Soal</span>
                           <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">${a.durasi || 60} Menit</span>
@@ -500,6 +536,28 @@ export function renderAssessmentModals() {
               <input type="checkbox" id="chk-asm-active" ${am.isActive ? "checked" : ""} class="rounded" />
               <span>Aktifkan Paket Asesmen (Tampil di Portal Murid)</span>
             </label>
+
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2.5">
+              <label class="flex items-center gap-2 text-xs font-bold text-[#0B192C] cursor-pointer">
+                <input type="checkbox" id="chk-asm-use-schedule" ${am.useSchedule ? "checked" : ""} class="rounded" />
+                <span>Jadwal Waktu Aktif &amp; Tutup Otomatis (Opsional)</span>
+              </label>
+              <div id="asm-schedule-fields" class="${am.useSchedule ? "grid" : "hidden"} grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-600 mb-1">Waktu Mulai Aktif</label>
+                  <input type="datetime-local" id="input-asm-jadwal-mulai" value="${escapeHtml(am.jadwalMulai || "")}"
+                    class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-600 mb-1">Waktu Berakhir / Tutup Otomatis</label>
+                  <input type="datetime-local" id="input-asm-jadwal-selesai" value="${escapeHtml(am.jadwalSelesai || "")}"
+                    class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold" />
+                </div>
+                <p class="sm:col-span-2 text-[11px] text-slate-500 leading-relaxed">
+                  Sebelum jam mulai berstatus <strong>Terjadwal</strong>, otomatis <strong>Aktif</strong> saat jam mulai tiba, dan otomatis ditutup serta mengumpulkan ujian aktif saat jam berakhir.
+                </p>
+              </div>
+            </div>
           </div>
           <div class="flex justify-end gap-2 pt-2">
             <button type="button" id="btn-cancel-asm" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Batal</button>
@@ -904,7 +962,10 @@ export function bindAssessmentsEvents() {
       tahunPelajaran: "2026/2027",
       durasi: 60,
       kktp: autoKktp,
-      isActive: true
+      isActive: true,
+      useSchedule: false,
+      jadwalMulai: "",
+      jadwalSelesai: ""
     };
     triggerRender();
   });
@@ -916,6 +977,7 @@ export function bindAssessmentsEvents() {
       const allowedSubjects = getAllowedSubjects();
       const isPreset = allowedSubjects.includes(a.mata_pelajaran);
       const isAll = !a.kelas_target || String(a.kelas_target).toLowerCase() === "semua kelas";
+      const sched = getAssessmentSchedule(a);
       state.modals.assessmentModal = {
         open: true,
         editId: a.id,
@@ -929,7 +991,10 @@ export function bindAssessmentsEvents() {
         tahunPelajaran: a.tahun_pelajaran || "2026/2027",
         durasi: a.durasi || 60,
         kktp: a.kktp || 75,
-        isActive: Boolean(a.is_active)
+        isActive: Boolean(a.is_active),
+        useSchedule: sched.hasSchedule,
+        jadwalMulai: toLocalDateTimeInputValue(sched.startIso),
+        jadwalSelesai: toLocalDateTimeInputValue(sched.endIso)
       };
       triggerRender();
     });
@@ -978,6 +1043,16 @@ export function bindAssessmentsEvents() {
       }
     });
   });
+  document.getElementById("chk-asm-use-schedule")?.addEventListener("change", (e) => {
+    const checked = e.target.checked;
+    state.modals.assessmentModal.useSchedule = checked;
+    const fields = document.getElementById("asm-schedule-fields");
+    if (fields) {
+      fields.classList.toggle("hidden", !checked);
+      fields.classList.toggle("grid", checked);
+    }
+  });
+
   document.getElementById("btn-cancel-asm")?.addEventListener("click", () => {
     state.modals.assessmentModal.open = false;
     triggerRender();
@@ -996,6 +1071,21 @@ export function bindAssessmentsEvents() {
     const allCls = document.getElementById("chk-asm-all-classes")?.checked;
     const selCls = Array.from(document.querySelectorAll(".chk-asm-class:checked")).map((c) => c.value);
 
+    const useSchedule = Boolean(document.getElementById("chk-asm-use-schedule")?.checked);
+    const rawMulai = document.getElementById("input-asm-jadwal-mulai")?.value || "";
+    const rawSelesai = document.getElementById("input-asm-jadwal-selesai")?.value || "";
+
+    if (useSchedule && !rawMulai && !rawSelesai) {
+      showToast("Isi minimal Waktu Mulai Aktif atau Waktu Berakhir jika penjadwalan diaktifkan.", "warning");
+      return;
+    }
+    const startIso = useSchedule && rawMulai ? new Date(rawMulai).toISOString() : null;
+    const endIso = useSchedule && rawSelesai ? new Date(rawSelesai).toISOString() : null;
+    if (startIso && endIso && new Date(endIso).getTime() <= new Date(startIso).getTime()) {
+      showToast("Waktu Berakhir harus lebih besar dari Waktu Mulai Aktif.", "warning");
+      return;
+    }
+
     const payload = {
       judul: document.getElementById("input-asm-judul")?.value.trim(),
       mata_pelajaran: finalMapel,
@@ -1006,17 +1096,33 @@ export function bindAssessmentsEvents() {
       durasi: Number(document.getElementById("input-asm-durasi")?.value || 60),
       kktp: Number(document.getElementById("input-asm-kktp")?.value || 75),
       is_active: Boolean(document.getElementById("chk-asm-active")?.checked),
+      jadwal_mulai: startIso,
+      jadwal_selesai: endIso,
       created_by: state.session?.profile?.id || null
     };
 
     const editId = state.modals.assessmentModal.editId;
-    const { error } = editId
-      ? await supabaseClient.from("assessments").update(payload).eq("id", editId)
-      : await supabaseClient.from("assessments").insert([payload]);
+    let res = editId
+      ? await supabaseClient.from("assessments").update(payload).eq("id", editId).select().maybeSingle()
+      : await supabaseClient.from("assessments").insert([payload]).select().maybeSingle();
+    let error = res.error;
+
+    if (error && /(jadwal_mulai|jadwal_selesai|schema cache)/i.test(String(error.message || ""))) {
+      delete payload.jadwal_mulai;
+      delete payload.jadwal_selesai;
+      res = editId
+        ? await supabaseClient.from("assessments").update(payload).eq("id", editId).select().maybeSingle()
+        : await supabaseClient.from("assessments").insert([payload]).select().maybeSingle();
+      error = res.error;
+    }
 
     if (error) {
       showToast("Gagal menyimpan paket asesmen: " + error.message, "error");
       return;
+    }
+    const savedId = res.data?.id || editId;
+    if (savedId) {
+      saveLocalAssessmentSchedule(savedId, startIso || "", endIso || "");
     }
     state.modals.assessmentModal.open = false;
     await fetchAllData(false);
