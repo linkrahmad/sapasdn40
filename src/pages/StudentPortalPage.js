@@ -10,7 +10,8 @@ import {
   showToast,
   getAssessmentEffectiveStatus,
   getAssessmentSchedule,
-  formatScheduleShortId
+  formatScheduleShortId,
+  getSubjectColorTheme
 } from "../utils/formatters.js";
 import { computeAssessmentScore, parseStructuredOptions } from "../utils/scoring.js";
 import { fetchAllData } from "../services/dataService.js";
@@ -1023,6 +1024,7 @@ export function renderStudentPortalPage() {
                       const isOngoing = status === "berlangsung";
                       const timing = isOngoing ? resolveExamSessionTiming(stu.id, a, ses) : null;
                       const eff = getAssessmentEffectiveStatus(a);
+                      const subjTheme = getSubjectColorTheme(a.mata_pelajaran);
                       const isScheduledLocked = status !== "selesai" && eff.state === "scheduled";
                       const isScheduleExpired = status !== "selesai" && eff.state === "expired";
 
@@ -1049,28 +1051,27 @@ export function renderStudentPortalPage() {
                           : `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold">Aktif</span>`;
 
                       return `
-                        <div class="p-4 rounded-2xl border ${
+                        <div class="${subjTheme.cardCls} p-4 rounded-2xl border ${
                           isOngoing && !isScheduleExpired
-                            ? "border-amber-300 bg-amber-50/30 ring-1 ring-amber-300/40"
+                            ? "ring-2 ring-amber-400/60"
                             : status === "selesai"
-                            ? "border-emerald-200/80 bg-emerald-50/15 opacity-90"
-                            : isScheduledLocked
-                            ? "border-blue-200 bg-blue-50/30"
-                            : "border-slate-200/90 bg-slate-50/60"
+                            ? "opacity-90"
+                            : ""
                         } flex flex-col justify-between gap-3 shadow-2xs hover:shadow-md transition"
                           ${isScheduledLocked && eff.startMs ? `data-portal-open-at="${eff.startMs}"` : ""}
                           ${status !== "selesai" && status !== "terkunci_pelanggaran" && !isScheduleExpired && eff.endMs ? `data-portal-close-at="${eff.endMs}"` : ""}>
                           <div class="space-y-2">
                             <div class="flex items-start justify-between gap-1.5">
-                              <span class="px-2 py-0.5 rounded-md bg-blue-50 text-[#0B192C] border border-blue-200/70 text-[10px] font-bold truncate max-w-[160px]" title="${escapeHtml(a.mata_pelajaran)}">
-                                ${escapeHtml(a.mata_pelajaran)}
+                              <span class="${subjTheme.badgeCls} inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-bold max-w-[165px]" title="${escapeHtml(a.mata_pelajaran)}">
+                                <span class="${subjTheme.dotCls} w-1.5 h-1.5 rounded-full shrink-0"></span>
+                                <span class="truncate">${escapeHtml(a.mata_pelajaran)}</span>
                               </span>
                               ${statusBadge}
                             </div>
 
                             <h3 class="text-sm font-extrabold text-slate-900 leading-snug line-clamp-2">${escapeHtml(a.judul)}</h3>
 
-                            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 font-medium">
+                            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 font-medium">
                               <span>${qCount} Soal</span>
                               <span>&bull;</span>
                               <span>${a.durasi || 60} Menit</span>
@@ -1078,7 +1079,7 @@ export function renderStudentPortalPage() {
 
                             ${
                               eff.hasSchedule
-                                ? `<div class="px-2.5 py-1.5 rounded-lg bg-blue-50/70 border border-blue-200/70 text-[10px] text-blue-900 space-y-0.5">
+                                ? `<div class="sapa-subj-chip px-2.5 py-1.5 rounded-lg border border-blue-200/70 text-[10px] text-blue-900 space-y-0.5">
                                     ${eff.startIso ? `<div>Buka: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
                                     ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
                                   </div>`
