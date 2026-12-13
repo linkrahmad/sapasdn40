@@ -960,6 +960,137 @@ body.sapa-dark .sapa-exam-time-toast-rose {
   color: #ffe4e6 !important;
 }
 
+/* === SUBJECT COLOR-CODING ENGINE (BANK SOAL & PORTAL MURID — LIGHT & DARK MODE) === */
+.sapa-subj-card {
+  border-width: 1px;
+  border-top-width: 4px;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease, border-color 200ms ease;
+}
+.sapa-subj-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px -16px rgba(15, 23, 42, 0.25);
+}
+.sapa-subj-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 0.55rem;
+  border-width: 1px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.sapa-subj-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+/* 1. PJOK — Biru Muda / Sky Blue */
+.sapa-subj-sky { background: linear-gradient(155deg, #f0f9ff 0%, #dff2fe 100%) !important; border-color: #7dd3fc !important; border-top-color: #0284c7 !important; }
+.sapa-subj-badge-sky { background-color: #ffffff !important; color: #075985 !important; border-color: #7dd3fc !important; }
+.sapa-subj-dot-sky { background-color: #0284c7; }
+body.sapa-dark .sapa-subj-sky { background: linear-gradient(155deg, rgba(12, 74, 110, 0.55) 0%, rgba(8, 47, 73, 0.85) 100%) !important; border-color: rgba(56, 189, 248, 0.45) !important; border-top-color: #38bdf8 !important; }
+body.sapa-dark .sapa-subj-badge-sky { background-color: rgba(14, 165, 233, 0.24) !important; color: #bae6fd !important; border-color: rgba(56, 189, 248, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-sky { background-color: #38bdf8; }
+
+/* 2. PAIBP / PAI — Hijau Stabilo / Lime-Emerald Cerah */
+.sapa-subj-lime { background: linear-gradient(155deg, #f7fee7 0%, #e4fcba 100%) !important; border-color: #a3e635 !important; border-top-color: #65a30d !important; }
+.sapa-subj-badge-lime { background-color: #ffffff !important; color: #365314 !important; border-color: #a3e635 !important; }
+.sapa-subj-dot-lime { background-color: #65a30d; }
+body.sapa-dark .sapa-subj-lime { background: linear-gradient(155deg, rgba(54, 83, 20, 0.52) 0%, rgba(26, 46, 5, 0.86) 100%) !important; border-color: rgba(163, 230, 53, 0.45) !important; border-top-color: #a3e635 !important; }
+body.sapa-dark .sapa-subj-badge-lime { background-color: rgba(132, 204, 22, 0.24) !important; color: #ecfccb !important; border-color: rgba(163, 230, 53, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-lime { background-color: #a3e635; }
+
+/* 3. Bahasa Indonesia — Kuning Cerah / Warm Yellow-Amber */
+.sapa-subj-yellow { background: linear-gradient(155deg, #fefce8 0%, #fef3b2 100%) !important; border-color: #facc15 !important; border-top-color: #d97706 !important; }
+.sapa-subj-badge-yellow { background-color: #ffffff !important; color: #713f12 !important; border-color: #facc15 !important; }
+.sapa-subj-dot-yellow { background-color: #ca8a04; }
+body.sapa-dark .sapa-subj-yellow { background: linear-gradient(155deg, rgba(113, 63, 18, 0.48) 0%, rgba(66, 32, 6, 0.84) 100%) !important; border-color: rgba(250, 204, 21, 0.45) !important; border-top-color: #facc15 !important; }
+body.sapa-dark .sapa-subj-badge-yellow { background-color: rgba(234, 179, 8, 0.24) !important; color: #fef08a !important; border-color: rgba(250, 204, 21, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-yellow { background-color: #facc15; }
+
+/* 4. Matematika — Ungu / Violet */
+.sapa-subj-violet { background: linear-gradient(155deg, #f5f3ff 0%, #e9e1ff 100%) !important; border-color: #c4b5fd !important; border-top-color: #7c3aed !important; }
+.sapa-subj-badge-violet { background-color: #ffffff !important; color: #5b21b6 !important; border-color: #c4b5fd !important; }
+.sapa-subj-dot-violet { background-color: #7c3aed; }
+body.sapa-dark .sapa-subj-violet { background: linear-gradient(155deg, rgba(76, 29, 149, 0.5) 0%, rgba(46, 16, 101, 0.85) 100%) !important; border-color: rgba(167, 139, 250, 0.45) !important; border-top-color: #a78bfa !important; }
+body.sapa-dark .sapa-subj-badge-violet { background-color: rgba(139, 92, 246, 0.25) !important; color: #ede9fe !important; border-color: rgba(167, 139, 250, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-violet { background-color: #a78bfa; }
+
+/* 5. IPAS — Tosca / Teal */
+.sapa-subj-teal { background: linear-gradient(155deg, #f0fdfa 0%, #ccfbf1 100%) !important; border-color: #5eead4 !important; border-top-color: #0d9488 !important; }
+.sapa-subj-badge-teal { background-color: #ffffff !important; color: #115e59 !important; border-color: #5eead4 !important; }
+.sapa-subj-dot-teal { background-color: #0d9488; }
+body.sapa-dark .sapa-subj-teal { background: linear-gradient(155deg, rgba(19, 78, 74, 0.52) 0%, rgba(4, 47, 46, 0.86) 100%) !important; border-color: rgba(45, 212, 191, 0.45) !important; border-top-color: #2dd4bf !important; }
+body.sapa-dark .sapa-subj-badge-teal { background-color: rgba(20, 184, 166, 0.24) !important; color: #ccfbf1 !important; border-color: rgba(45, 212, 191, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-teal { background-color: #2dd4bf; }
+
+/* 6. Pendidikan Pancasila — Merah Muda / Rose-Coral */
+.sapa-subj-rose { background: linear-gradient(155deg, #fff1f2 0%, #ffe0e4 100%) !important; border-color: #fda4af !important; border-top-color: #e11d48 !important; }
+.sapa-subj-badge-rose { background-color: #ffffff !important; color: #9f1239 !important; border-color: #fda4af !important; }
+.sapa-subj-dot-rose { background-color: #e11d48; }
+body.sapa-dark .sapa-subj-rose { background: linear-gradient(155deg, rgba(136, 19, 55, 0.48) 0%, rgba(76, 5, 25, 0.85) 100%) !important; border-color: rgba(251, 113, 133, 0.45) !important; border-top-color: #fb7185 !important; }
+body.sapa-dark .sapa-subj-badge-rose { background-color: rgba(244, 63, 94, 0.24) !important; color: #ffe4e6 !important; border-color: rgba(251, 113, 133, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-rose { background-color: #fb7185; }
+
+/* 7. Bahasa Inggris — Oranye / Orange */
+.sapa-subj-orange { background: linear-gradient(155deg, #fff7ed 0%, #ffe8cc 100%) !important; border-color: #fdba74 !important; border-top-color: #ea580c !important; }
+.sapa-subj-badge-orange { background-color: #ffffff !important; color: #9a3412 !important; border-color: #fdba74 !important; }
+.sapa-subj-dot-orange { background-color: #ea580c; }
+body.sapa-dark .sapa-subj-orange { background: linear-gradient(155deg, rgba(124, 45, 18, 0.5) 0%, rgba(67, 20, 7, 0.85) 100%) !important; border-color: rgba(251, 146, 60, 0.45) !important; border-top-color: #fb923c !important; }
+body.sapa-dark .sapa-subj-badge-orange { background-color: rgba(249, 115, 22, 0.24) !important; color: #ffedd5 !important; border-color: rgba(251, 146, 60, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-orange { background-color: #fb923c; }
+
+/* 8. Mapel Tambahan (Indigo, Cyan, Fuchsia, Emerald, Amber) */
+.sapa-subj-indigo { background: linear-gradient(155deg, #eef2ff 0%, #e0e7ff 100%) !important; border-color: #a5b4fc !important; border-top-color: #4f46e5 !important; }
+.sapa-subj-badge-indigo { background-color: #ffffff !important; color: #3730a3 !important; border-color: #a5b4fc !important; }
+.sapa-subj-dot-indigo { background-color: #4f46e5; }
+body.sapa-dark .sapa-subj-indigo { background: linear-gradient(155deg, rgba(49, 46, 129, 0.52) 0%, rgba(30, 27, 75, 0.85) 100%) !important; border-color: rgba(129, 140, 248, 0.45) !important; border-top-color: #818cf8 !important; }
+body.sapa-dark .sapa-subj-badge-indigo { background-color: rgba(99, 102, 241, 0.25) !important; color: #e0e7ff !important; border-color: rgba(129, 140, 248, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-indigo { background-color: #818cf8; }
+
+.sapa-subj-cyan { background: linear-gradient(155deg, #ecfeff 0%, #cffafe 100%) !important; border-color: #67e8f9 !important; border-top-color: #0891b2 !important; }
+.sapa-subj-badge-cyan { background-color: #ffffff !important; color: #155e75 !important; border-color: #67e8f9 !important; }
+.sapa-subj-dot-cyan { background-color: #0891b2; }
+body.sapa-dark .sapa-subj-cyan { background: linear-gradient(155deg, rgba(22, 78, 99, 0.52) 0%, rgba(8, 51, 68, 0.85) 100%) !important; border-color: rgba(34, 211, 238, 0.45) !important; border-top-color: #22d3ee !important; }
+body.sapa-dark .sapa-subj-badge-cyan { background-color: rgba(6, 182, 212, 0.24) !important; color: #cffafe !important; border-color: rgba(34, 211, 238, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-cyan { background-color: #22d3ee; }
+
+.sapa-subj-fuchsia { background: linear-gradient(155deg, #fdf4ff 0%, #fae8ff 100%) !important; border-color: #f0abfc !important; border-top-color: #c026d3 !important; }
+.sapa-subj-badge-fuchsia { background-color: #ffffff !important; color: #86198f !important; border-color: #f0abfc !important; }
+.sapa-subj-dot-fuchsia { background-color: #c026d3; }
+body.sapa-dark .sapa-subj-fuchsia { background: linear-gradient(155deg, rgba(112, 26, 117, 0.5) 0%, rgba(74, 4, 78, 0.85) 100%) !important; border-color: rgba(232, 121, 249, 0.45) !important; border-top-color: #e879f9 !important; }
+body.sapa-dark .sapa-subj-badge-fuchsia { background-color: rgba(217, 70, 239, 0.24) !important; color: #fae8ff !important; border-color: rgba(232, 121, 249, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-fuchsia { background-color: #e879f9; }
+
+.sapa-subj-emerald { background: linear-gradient(155deg, #ecfdf5 0%, #d1fae5 100%) !important; border-color: #6ee7b7 !important; border-top-color: #059669 !important; }
+.sapa-subj-badge-emerald { background-color: #ffffff !important; color: #065f46 !important; border-color: #6ee7b7 !important; }
+.sapa-subj-dot-emerald { background-color: #059669; }
+body.sapa-dark .sapa-subj-emerald { background: linear-gradient(155deg, rgba(6, 78, 59, 0.52) 0%, rgba(2, 44, 34, 0.85) 100%) !important; border-color: rgba(52, 211, 153, 0.45) !important; border-top-color: #34d399 !important; }
+body.sapa-dark .sapa-subj-badge-emerald { background-color: rgba(16, 185, 129, 0.24) !important; color: #d1fae5 !important; border-color: rgba(52, 211, 153, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-emerald { background-color: #34d399; }
+
+.sapa-subj-amber { background: linear-gradient(155deg, #fffbeb 0%, #fef3c7 100%) !important; border-color: #fcd34d !important; border-top-color: #d97706 !important; }
+.sapa-subj-badge-amber { background-color: #ffffff !important; color: #92400e !important; border-color: #fcd34d !important; }
+.sapa-subj-dot-amber { background-color: #d97706; }
+body.sapa-dark .sapa-subj-amber { background: linear-gradient(155deg, rgba(120, 53, 15, 0.5) 0%, rgba(69, 26, 3, 0.85) 100%) !important; border-color: rgba(251, 191, 36, 0.45) !important; border-top-color: #fbbf24 !important; }
+body.sapa-dark .sapa-subj-badge-amber { background-color: rgba(245, 158, 11, 0.24) !important; color: #fef3c7 !important; border-color: rgba(251, 191, 36, 0.5) !important; }
+body.sapa-dark .sapa-subj-dot-amber { background-color: #fbbf24; }
+
+/* Kontras chip info di atas kartu berwarna mapel */
+.sapa-subj-chip {
+  background-color: rgba(255, 255, 255, 0.82) !important;
+  color: #1e293b !important;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+body.sapa-dark .sapa-subj-chip {
+  background-color: rgba(15, 23, 42, 0.55) !important;
+  color: #e2e8f0 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
 body.sapa-dark .sapa-kpi-indigo .sapa-kpi-num { color: #a5b4fc !important; }
 body.sapa-dark .sapa-kpi-cyan .sapa-kpi-num { color: #67e8f9 !important; }
 body.sapa-dark .sapa-kpi-violet .sapa-kpi-num { color: #c4b5fd !important; }
