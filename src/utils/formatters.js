@@ -248,3 +248,48 @@ export function formatScheduleShortId(isoStr) {
     minute: "2-digit"
   });
 }
+
+const EXTRA_SUBJECT_PALETTE_KEYS = ["indigo", "cyan", "fuchsia", "emerald", "amber"];
+
+/**
+ * Pemetaan tema warna khas per Mata Pelajaran (Light & Dark Mode) untuk kartu paket asesmen.
+ */
+export function getSubjectColorTheme(namaMapel) {
+  const raw = String(namaMapel || "").trim().toUpperCase();
+  let key = "";
+
+  if (/\bPJOK\b|JASMANI|OLAHRAGA/.test(raw)) {
+    key = "sky";
+  } else if (/\bPAI(?:BP|BD)?\b|AGAMA\s+ISLAM|BUDI\s+PEKERTI/.test(raw)) {
+    key = "lime";
+  } else if (/\bBIND\b|BAHASA\s+INDONESIA/.test(raw)) {
+    key = "yellow";
+  } else if (/\bMTK\b|MATEMATIKA/.test(raw)) {
+    key = "violet";
+  } else if (/\bIPAS?\b|ALAM\s+DAN\s+SOSIAL|PENGETAHUAN\s+ALAM/.test(raw)) {
+    key = "teal";
+  } else if (/\bPPKN\b|\bPKN\b|PANCASILA/.test(raw)) {
+    key = "rose";
+  } else if (/\bBING\b|BAHASA\s+INGGRIS|ENGLISH/.test(raw)) {
+    key = "orange";
+  } else if (/\bKKA\b|KODING|KECERDASAN\s+ARTIFISIAL|INFORMATIKA/.test(raw)) {
+    key = "cyan";
+  } else if (/SENI|SBDP/.test(raw)) {
+    key = "fuchsia";
+  } else if (/ACEH|\bBA\b/.test(raw)) {
+    key = "emerald";
+  } else {
+    let h = 0;
+    for (let i = 0; i < raw.length; i++) {
+      h = (h * 31 + raw.charCodeAt(i)) >>> 0;
+    }
+    key = EXTRA_SUBJECT_PALETTE_KEYS[h % EXTRA_SUBJECT_PALETTE_KEYS.length] || "indigo";
+  }
+
+  return {
+    key,
+    cardCls: `sapa-subj-card sapa-subj-${key}`,
+    badgeCls: `sapa-subj-badge sapa-subj-badge-${key}`,
+    dotCls: `sapa-subj-dot sapa-subj-dot-${key}`
+  };
+}
