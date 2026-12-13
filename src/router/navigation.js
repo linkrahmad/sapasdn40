@@ -101,6 +101,9 @@ export function resolveActiveNavInfo(navItems, activeId) {
 }
 
 export function navigateTo(menuId) {
+  if (menuId !== "dashboard" && typeof window !== "undefined") {
+    window.__sapaTypewriterDoneFor = "";
+  }
   if (menuId === "assessments") {
     state.activeMenu = "asm_slm";
     state.filters.assessmentViewMode = "list";
