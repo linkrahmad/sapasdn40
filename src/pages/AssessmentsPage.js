@@ -9,7 +9,8 @@ import {
   getAssessmentSchedule,
   saveLocalAssessmentSchedule,
   toLocalDateTimeInputValue,
-  formatScheduleShortId
+  formatScheduleShortId,
+  getSubjectColorTheme
 } from "../utils/formatters.js";
 import { getAllowedClasses, getAllowedSubjects, getAllowedAssessmentsForStaff, getSubjectShortLabel } from "../utils/permissions.js";
 import { parseStructuredOptions } from "../utils/scoring.js";
@@ -189,6 +190,7 @@ function renderAssessmentPackageListPage() {
                 .map((a) => {
                   const qCount = state.data.questions.filter((q) => String(q.assessment_id) === String(a.id)).length;
                   const eff = getAssessmentEffectiveStatus(a);
+                  const subjTheme = getSubjectColorTheme(a.mata_pelajaran);
                   const badgeCls =
                     eff.state === "active"
                       ? "bg-emerald-100 text-emerald-800 border-emerald-200"
@@ -206,17 +208,18 @@ function renderAssessmentPackageListPage() {
                       ? "bg-rose-500"
                       : "bg-amber-500";
                   return `
-                    <div class="rounded-2xl border ${
+                    <div class="${subjTheme.cardCls} rounded-2xl border ${
                       eff.state === "active"
-                        ? "border-emerald-300/90 border-l-4 border-l-emerald-500 ring-1 ring-emerald-500/15"
+                        ? "ring-1 ring-emerald-500/20"
                         : eff.state === "scheduled"
-                        ? "border-blue-300/90 border-l-4 border-l-blue-500 ring-1 ring-blue-500/10"
-                        : "border-slate-200 border-l-4 border-l-amber-400/80 opacity-95"
-                    } bg-white p-5 flex flex-col justify-between gap-4 shadow-2xs hover:shadow-md transition">
+                        ? "ring-1 ring-blue-500/15"
+                        : ""
+                    } p-5 flex flex-col justify-between gap-4 shadow-2xs hover:shadow-md transition">
                       <div class="space-y-2.5">
                         <div class="flex items-start justify-between gap-2">
-                          <span class="px-2.5 py-1 rounded-lg bg-blue-50 text-[#0B192C] border border-blue-200/70 text-[11px] font-bold">
-                            ${escapeHtml(a.mata_pelajaran)}
+                          <span class="${subjTheme.badgeCls} inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold">
+                            <span class="${subjTheme.dotCls} w-1.5 h-1.5 rounded-full shrink-0"></span>
+                            <span>${escapeHtml(a.mata_pelajaran)}</span>
                           </span>
                           <button type="button" data-toggle-asm-active="${a.id}" title="Klik untuk ubah status aktif/nonaktif"
                             class="sapa-badge-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${badgeCls}">
@@ -225,14 +228,14 @@ function renderAssessmentPackageListPage() {
                           </button>
                         </div>
                         <h3 class="text-sm sm:text-base font-extrabold text-slate-900 leading-snug">${escapeHtml(a.judul)}</h3>
-                        <div class="text-xs text-slate-500 space-y-1">
-                          <div>Jenis: <strong class="text-slate-700">${escapeHtml(a.jenis_sumatif || "Sumatif")}</strong></div>
-                          <div>Kelas: <strong class="text-slate-700">${escapeHtml(a.kelas_target || "Semua Kelas")}</strong></div>
+                        <div class="text-xs text-slate-600 space-y-1">
+                          <div>Jenis: <strong class="text-slate-800">${escapeHtml(a.jenis_sumatif || "Sumatif")}</strong></div>
+                          <div>Kelas: <strong class="text-slate-800">${escapeHtml(a.kelas_target || "Semua Kelas")}</strong></div>
                           <div>Semester ${escapeHtml(a.semester || "1")} &bull; ${escapeHtml(a.tahun_pelajaran || "2026/2027")}</div>
                         </div>
                         ${
                           eff.hasSchedule
-                            ? `<div class="px-2.5 py-1.5 rounded-xl bg-blue-50/70 border border-blue-200/70 text-[11px] text-blue-900 space-y-0.5">
+                            ? `<div class="sapa-subj-chip px-2.5 py-1.5 rounded-xl border border-blue-200/70 text-[11px] text-blue-900 space-y-0.5">
                                 <div class="font-bold flex items-center gap-1.5">
                                   <i data-lucide="calendar-clock" class="w-3.5 h-3.5 text-[#2563EB]"></i>
                                   <span>Jadwal Otomatis:</span>
@@ -243,16 +246,16 @@ function renderAssessmentPackageListPage() {
                             : ""
                         }
                         <div class="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold">
-                          <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">${qCount} Butir Soal</span>
-                          <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">${a.durasi || 60} Menit</span>
-                          <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800">KKTP ${a.kktp || 75}</span>
+                          <span class="sapa-subj-chip px-2.5 py-1 rounded-lg text-slate-700">${qCount} Butir Soal</span>
+                          <span class="sapa-subj-chip px-2.5 py-1 rounded-lg text-slate-700">${a.durasi || 60} Menit</span>
+                          <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/70">KKTP ${a.kktp || 75}</span>
                         </div>
                       </div>
-                      <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
+                      <div class="flex items-center gap-2 pt-2 border-t border-slate-900/10">
                         <button type="button" data-open-asm-detail="${a.id}" class="flex-1 py-2 rounded-xl bg-[#0B192C] hover:bg-[#2563EB] text-white text-xs font-bold transition">
                           Kelola Soal
                         </button>
-                        <button type="button" data-edit-asm="${a.id}" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
+                        <button type="button" data-edit-asm="${a.id}" class="sapa-subj-chip px-3 py-2 rounded-xl text-slate-700 text-xs font-bold hover:opacity-90">
                           Edit
                         </button>
                         <button type="button" data-delete-asm="${a.id}" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 text-xs font-bold">
