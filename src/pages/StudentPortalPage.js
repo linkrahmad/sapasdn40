@@ -30,6 +30,24 @@ let portalKeydownHandler = null;
 let portalFullscreenHandler = null;
 const autoSubmittedPortalSessions = new Set();
 
+// Referensi sinkron real-time (setara useRef) agar auto-submit tidak pernah membaca state lama/kosong
+const latestAnswersRef = { current: {}, studentId: "", assessmentId: "" };
+const latestDoubtfulRef = { current: {}, studentId: "", assessmentId: "" };
+
+function syncLatestExamRefs(studentId, assessmentId, answersObj, doubtfulObj) {
+  if (!studentId || !assessmentId) return;
+  if (answersObj) {
+    latestAnswersRef.studentId = String(studentId);
+    latestAnswersRef.assessmentId = String(assessmentId);
+    latestAnswersRef.current = { ...answersObj };
+  }
+  if (doubtfulObj) {
+    latestDoubtfulRef.studentId = String(studentId);
+    latestDoubtfulRef.assessmentId = String(assessmentId);
+    latestDoubtfulRef.current = { ...doubtfulObj };
+  }
+}
+
 function getExamStartStorageKey(studentId, assessmentId) {
   return `sapa_exam_start_${studentId}_${assessmentId}`;
 }
@@ -204,7 +222,12 @@ async function autoSubmitExpiredPortalSession(assessmentId, sessionId) {
   try {
     savedAnswers = typeof ses.jawaban_json === "string" ? JSON.parse(ses.jawaban_json) : ses.jawaban_json || {};
   } catch (_) {}
-  savedAnswers = { ...savedAnswers, ...loadExamAnswersLocally(student.id, asm.id) };
+  const refAnswers =
+    String(latestAnswersRef.studentId) === String(student.id) &&
+    String(latestAnswersRef.assessmentId) === String(asm.id)
+      ? latestAnswersRef.current
+      : {};
+  savedAnswers = { ...savedAnswers, ...loadExamAnswersLocally(student.id, asm.id), ...refAnswers };
 
   let qList = state.data.questions.filter((q) => String(q.assessment_id) === String(asm.id));
   const hasKeysInClient = qList.some((q) => q.kunci_jawaban !== undefined);
@@ -216,18 +239,29 @@ async function autoSubmitExpiredPortalSession(assessmentId, sessionId) {
   }
 
   const totalScore = computeAssessmentScore(qList, savedAnswers);
+  const roundedScore = Math.round(totalScore);
   if (supabaseClient) {
     await supabaseClient
       .from("exam_sessions")
-      .update({ status: "selesai", jawaban_json: savedAnswers, skor: Math.round(totalScore) })
+      .update({ status: "selesai", jawaban_json: savedAnswers, skor: roundedScore })
       .eq("id", ses.id);
+  }
+  const sesIdx = (state.data.exam_sessions || []).findIndex((s) => String(s.id) === String(ses.id));
+  if (sesIdx >= 0) {
+    state.data.exam_sessions[sesIdx] = {
+      ...state.data.exam_sessions[sesIdx],
+      status: "selesai",
+      jawaban_json: savedAnswers,
+      skor: roundedScore
+    };
   }
   clearExamStartStorage(student.id, asm.id);
   state._postExamThanksModal = {
     open: true,
     title: asm.judul || "Asesmen",
     mapel: asm.mata_pelajaran || "",
-    isAutoTimeout: true
+    isAutoTimeout: true,
+    isScheduleClosed: getAssessmentEffectiveStatus(asm).state === "expired"
   };
   await fetchAllData(false);
   triggerRender();
@@ -319,12 +353,15 @@ async function saveActiveExamProgressToServer() {
   const ex = state._activeExam;
   const supabaseClient = getSupabaseClient();
   if (!ex) return;
-  if (state.session?.student?.id && ex.assessment?.id) {
-    saveExamAnswersLocally(state.session.student.id, ex.assessment.id, ex.answers);
+  const stuId = state.session?.student?.id;
+  const asmId = ex.assessment?.id;
+  syncLatestExamRefs(stuId, asmId, ex.answers, ex.doubtful);
+  if (stuId && asmId) {
+    saveExamAnswersLocally(stuId, asmId, latestAnswersRef.current);
   }
   if (!supabaseClient || !ex.session?.id) return;
   try {
-    await supabaseClient.from("exam_sessions").update({ jawaban_json: ex.answers }).eq("id", ex.session.id);
+    await supabaseClient.from("exam_sessions").update({ jawaban_json: latestAnswersRef.current }).eq("id", ex.session.id);
   } catch (_) {}
 }
 
@@ -334,19 +371,32 @@ async function finishAndSubmitActiveExam(isAutoTimeout = false, isScheduleClosed
   if (!ex || isSubmittingExam) return;
   isSubmittingExam = true;
   try {
-
   const stuId = state.session?.student?.id;
   const asmId = ex.assessment?.id;
-  const finalAnswers =
-    stuId && asmId
-      ? { ...loadExamAnswersLocally(stuId, asmId), ...(ex.answers || {}) }
-      : { ...(ex.answers || {}) };
-  ex.answers = finalAnswers;
 
-  // Hitung skor skala 0 - 100 via scoring engine (soal yang ditandai Ragu-ragu tetap dinilai penuh sesuai jawaban)
+  // Tangkap langsung input teks yang sedang diketik saat detik terakhir waktu habis
+  const activeQ = ex.questions?.[ex.currentIndex];
+  const liveTextInput = document.getElementById("input-exam-isian");
+  if (activeQ && liveTextInput) {
+    ex.answers = { ...(ex.answers || {}), [activeQ.id]: liveTextInput.value };
+    syncLatestExamRefs(stuId, asmId, ex.answers, ex.doubtful);
+  }
+
+  const refAnswers =
+    stuId && asmId && String(latestAnswersRef.studentId) === String(stuId) && String(latestAnswersRef.assessmentId) === String(asmId)
+      ? latestAnswersRef.current
+      : {};
+  const finalAnswers = {
+    ...(stuId && asmId ? loadExamAnswersLocally(stuId, asmId) : {}),
+    ...(refAnswers || {}),
+    ...(ex.answers || {})
+  };
+  ex.answers = finalAnswers;
+  syncLatestExamRefs(stuId, asmId, finalAnswers, ex.doubtful);
+
+  // Hitung skor skala 0 - 100 via scoring engine (soal berstatus Ragu-ragu tetap sah & dinilai penuh)
   let totalScore = computeAssessmentScore(ex.questions, finalAnswers);
 
-  // Jika murid menggunakan view questions_student tanpa kunci_jawaban, hitung di server atau simpan 0 bila belum ada RPC
   const hasKeysInClient = ex.questions.some((q) => q.kunci_jawaban !== undefined);
   if (!hasKeysInClient && supabaseClient) {
     try {
@@ -362,22 +412,37 @@ async function finishAndSubmitActiveExam(isAutoTimeout = false, isScheduleClosed
 
   const completedAsmTitle = ex.assessment?.judul || "Asesmen";
   const completedAsmMapel = ex.assessment?.mata_pelajaran || "";
+  const roundedScore = Math.round(totalScore);
 
   if (supabaseClient && ex.session?.id) {
     await supabaseClient
       .from("exam_sessions")
-      .update({ status: "selesai", jawaban_json: finalAnswers, skor: Math.round(totalScore) })
+      .update({ status: "selesai", jawaban_json: finalAnswers, skor: roundedScore })
       .eq("id", ex.session.id);
   }
 
-  if (state.session?.student?.id && ex.assessment?.id) {
-    clearExamStartStorage(state.session.student.id, ex.assessment.id);
+  // Perbarui state sesi lokal langsung agar status kartu di Portal segera menjadi "Selesai Dikerjakan"
+  const sesIdx = (state.data.exam_sessions || []).findIndex((s) => String(s.id) === String(ex.session?.id));
+  if (sesIdx >= 0) {
+    state.data.exam_sessions[sesIdx] = {
+      ...state.data.exam_sessions[sesIdx],
+      status: "selesai",
+      jawaban_json: finalAnswers,
+      skor: roundedScore
+    };
+  }
+
+  if (stuId && asmId) {
+    clearExamStartStorage(stuId, asmId);
   }
 
   state._isAuthorizedExamExit = true;
   stopExamTimersAndListeners();
+  document.body.classList.remove("sapa-focus-exam-active");
 
   state._submitConfirmOpen = false;
+  state._violationModal = { open: false, reason: "", timestamp: "", count: 0, max: MAX_EXAM_VIOLATIONS };
+  state._preExamPrayerModal = { open: false, assessmentId: "", title: "", mapel: "", durasi: 60, isResume: false };
   state._activeExam = null;
   state._postExamThanksModal = {
     open: true,
@@ -635,6 +700,7 @@ async function startOrResumeStudentExam(assessmentId) {
   saveExamAnswersLocally(student.id, asm.id, savedAnswers);
 
   const savedDoubtful = loadExamDoubtfulLocally(student.id, asm.id);
+  syncLatestExamRefs(student.id, asm.id, savedAnswers, savedDoubtful);
   const timing = resolveExamSessionTiming(student.id, asm, ses);
   state._isAuthorizedExamExit = false;
   state._activeExam = {
@@ -879,7 +945,7 @@ export function renderStudentPortalPage() {
                             : "border-slate-200/90 bg-slate-50/60"
                         } flex flex-col justify-between gap-3 shadow-2xs hover:shadow-md transition"
                           ${isScheduledLocked && eff.startMs ? `data-portal-open-at="${eff.startMs}"` : ""}
-                          ${!isScheduleExpired && eff.endMs ? `data-portal-close-at="${eff.endMs}"` : ""}>
+                          ${status !== "selesai" && status !== "terkunci_pelanggaran" && !isScheduleExpired && eff.endMs ? `data-portal-close-at="${eff.endMs}"` : ""}>
                           <div class="space-y-2">
                             <div class="flex items-start justify-between gap-1.5">
                               <span class="px-2 py-0.5 rounded-md bg-blue-50 text-[#0B192C] border border-blue-200/70 text-[10px] font-bold truncate max-w-[160px]" title="${escapeHtml(a.mata_pelajaran)}">
@@ -1118,12 +1184,19 @@ function renderExamQuestionInput(q, tipe, meta, ans) {
       .join("");
   }
 
-  if (tipe === "ISIAN") {
+  if (tipe === "ISIAN" || tipe === "URAIAN") {
     return `
       <div>
-        <label class="block text-xs font-bold text-slate-600 mb-1.5">Ketik Jawaban Singkat Anda:</label>
-        <input type="text" id="input-exam-isian" value="${escapeHtml(ans || "")}" placeholder="Tulis jawaban di sini..."
-          class="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:border-[#2563EB]" />
+        <label class="block text-xs font-bold text-slate-600 mb-1.5">${
+          tipe === "URAIAN" ? "Ketik Jawaban Uraian Anda:" : "Ketik Jawaban Singkat Anda:"
+        }</label>
+        ${
+          tipe === "URAIAN"
+            ? `<textarea id="input-exam-isian" rows="4" placeholder="Tulis jawaban uraian di sini..."
+                class="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:border-[#2563EB]">${escapeHtml(ans || "")}</textarea>`
+            : `<input type="text" id="input-exam-isian" value="${escapeHtml(ans || "")}" placeholder="Tulis jawaban di sini..."
+                class="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:border-[#2563EB]" />`
+        }
       </div>
     `;
   }
@@ -1304,8 +1377,8 @@ function renderStudentExamModals() {
   if (state._postExamThanksModal?.open) {
     const tm = state._postExamThanksModal;
     html += `
-      <div class="fixed inset-0 z-[100030] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-        <div class="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-center">
+      <div id="modal-post-exam-backdrop" class="fixed inset-0 z-[100060] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 pointer-events-auto">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-center pointer-events-auto relative z-10">
           <div class="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
             <i data-lucide="check-circle-2" class="w-7 h-7"></i>
           </div>
@@ -1319,7 +1392,7 @@ function renderStudentExamModals() {
                 : ""
             }.
           </p>
-          <button type="button" id="btn-close-post-exam" class="w-full py-2.5 rounded-xl bg-[#0B192C] text-white text-xs font-bold">Kembali ke Portal Murid</button>
+          <button type="button" id="btn-close-post-exam" class="w-full min-h-[44px] py-2.5 rounded-xl bg-[#0B192C] hover:bg-[#2563EB] text-white text-xs font-bold cursor-pointer pointer-events-auto relative z-10 transition">Kembali ke Portal Murid</button>
         </div>
       </div>
     `;
@@ -1398,9 +1471,19 @@ export function bindStudentPortalEvents() {
     }
   });
 
-  document.getElementById("btn-close-post-exam")?.addEventListener("click", () => {
-    state._postExamThanksModal.open = false;
+  const closePostExamModal = (e) => {
+    if (e) e.stopPropagation();
+    state._postExamThanksModal = { open: false, title: "", mapel: "", isAutoTimeout: false, isScheduleClosed: false };
+    state._activeExam = null;
+    state._submitConfirmOpen = false;
+    state._preExamPrayerModal = { open: false, assessmentId: "", title: "", mapel: "", durasi: 60, isResume: false };
+    state._violationModal = { open: false, reason: "", timestamp: "", count: 0, max: MAX_EXAM_VIOLATIONS };
+    document.body.classList.remove("sapa-focus-exam-active");
     triggerRender();
+  };
+  document.getElementById("btn-close-post-exam")?.addEventListener("click", closePostExamModal);
+  document.getElementById("modal-post-exam-backdrop")?.addEventListener("click", (e) => {
+    if (e.target.id === "modal-post-exam-backdrop") closePostExamModal(e);
   });
 
   const ex = state._activeExam;
@@ -1411,6 +1494,7 @@ export function bindStudentPortalEvents() {
 
   document.getElementById("chk-exam-doubtful")?.addEventListener("change", (e) => {
     ex.doubtful[q.id] = e.target.checked;
+    syncLatestExamRefs(state.session?.student?.id, ex.assessment?.id, ex.answers, ex.doubtful);
     if (state.session?.student?.id && ex.assessment?.id) {
       saveExamDoubtfulLocally(state.session.student.id, ex.assessment.id, ex.doubtful);
     }
@@ -1449,7 +1533,14 @@ export function bindStudentPortalEvents() {
 
   document.getElementById("input-exam-isian")?.addEventListener("input", (e) => {
     ex.answers[q.id] = e.target.value;
-    saveActiveExamProgressToServer();
+    syncLatestExamRefs(state.session?.student?.id, ex.assessment?.id, ex.answers, ex.doubtful);
+    if (state.session?.student?.id && ex.assessment?.id) {
+      saveExamAnswersLocally(state.session.student.id, ex.assessment.id, latestAnswersRef.current);
+    }
+    if (window.__sapaSaveIsianTimer) clearTimeout(window.__sapaSaveIsianTimer);
+    window.__sapaSaveIsianTimer = setTimeout(() => {
+      saveActiveExamProgressToServer();
+    }, 350);
   });
 
   const drawJodohConnectionLines = () => {
