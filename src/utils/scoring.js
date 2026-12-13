@@ -14,6 +14,13 @@ export function parseStructuredOptions(q) {
   return {};
 }
 
+export function normalizeTextAnswer(val) {
+  return String(val ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
 export function getQuestionPoin(q) {
   const p = Number(q?.poin ?? 1);
   return Number.isFinite(p) && p > 0 ? p : 1;
@@ -106,13 +113,16 @@ export function evaluateQuestionScore(q, rawUserAnswer) {
     return { earned: ok ? maxPoin : 0, max: maxPoin, isCorrect: ok };
   }
 
-  // 4. ISIAN SINGKAT (case-insensitive & mendukung alternatif kunci dipisahkan koma atau |)
-  if (tipe === "ISIAN") {
-    const u = String(rawUserAnswer).trim().toLowerCase().replace(/\s+/g, " ");
+  // 4. ISIAN SINGKAT & URAIAN (case-insensitive, toleran spasi ganda, mendukung alternatif kunci | ; ,)
+  if (tipe === "ISIAN" || tipe === "URAIAN") {
+    const u = normalizeTextAnswer(rawUserAnswer);
     const alternatives = String(q.kunci_jawaban || "")
       .split(/[|;,]/)
-      .map((s) => s.trim().toLowerCase().replace(/\s+/g, " "))
+      .map((s) => normalizeTextAnswer(s))
       .filter(Boolean);
+    if (alternatives.length === 0) {
+      return { earned: u ? maxPoin : 0, max: maxPoin, isCorrect: Boolean(u) };
+    }
     const ok = Boolean(u && alternatives.includes(u));
     return { earned: ok ? maxPoin : 0, max: maxPoin, isCorrect: ok };
   }
@@ -132,17 +142,17 @@ export function evaluateQuestionScore(q, rawUserAnswer) {
     }
     let correctCount = 0;
     pairs.forEach((p, idx) => {
-      const expected = String(p.kanan || "").trim().toLowerCase();
-      const actual = String((userObj && userObj[idx]) || "").trim().toLowerCase();
+      const expected = normalizeTextAnswer(p.kanan || "");
+      const actual = normalizeTextAnswer((userObj && userObj[idx]) || "");
       if (actual && expected && actual === expected) correctCount++;
     });
     const earned = (correctCount / pairs.length) * maxPoin;
     return { earned, max: maxPoin, isCorrect: correctCount === pairs.length };
   }
 
-  // Fallback
-  const u = String(rawUserAnswer).trim().toUpperCase();
-  const k = String(q.kunci_jawaban || "").trim().toUpperCase();
+  // Fallback (case-insensitive)
+  const u = normalizeTextAnswer(rawUserAnswer);
+  const k = normalizeTextAnswer(q.kunci_jawaban || "");
   const ok = Boolean(u && k && u === k);
   return { earned: ok ? maxPoin : 0, max: maxPoin, isCorrect: ok };
 }
