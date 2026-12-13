@@ -163,3 +163,88 @@ export function saveTeacherExtraProfile(profileKeyList, extraData) {
     localStorage.setItem(TEACHER_BIODATA_KEY, JSON.stringify(map));
   } catch {}
 }
+
+const ASSESSMENT_SCHEDULE_KEY = "sapa_assessment_schedules_v1";
+
+export function loadLocalAssessmentSchedules() {
+  try {
+    const raw = localStorage.getItem(ASSESSMENT_SCHEDULE_KEY);
+    return raw ? JSON.parse(raw) || {} : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalAssessmentSchedule(assessmentId, jadwalMulai, jadwalSelesai) {
+  if (!assessmentId) return;
+  try {
+    const map = loadLocalAssessmentSchedules();
+    if (!jadwalMulai && !jadwalSelesai) {
+      delete map[String(assessmentId)];
+    } else {
+      map[String(assessmentId)] = {
+        jadwalMulai: jadwalMulai || "",
+        jadwalSelesai: jadwalSelesai || ""
+      };
+    }
+    localStorage.setItem(ASSESSMENT_SCHEDULE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function getAssessmentSchedule(asm) {
+  if (!asm) return { hasSchedule: false, startIso: "", endIso: "", startMs: 0, endMs: 0 };
+  const localMap = loadLocalAssessmentSchedules();
+  const local = asm.id ? localMap[String(asm.id)] : null;
+  const startIso = String(asm.jadwal_mulai || local?.jadwalMulai || "").trim();
+  const endIso = String(asm.jadwal_selesai || local?.jadwalSelesai || "").trim();
+  const startMs = startIso ? new Date(startIso).getTime() : 0;
+  const endMs = endIso ? new Date(endIso).getTime() : 0;
+  const validStart = Number.isFinite(startMs) && startMs > 0 ? startMs : 0;
+  const validEnd = Number.isFinite(endMs) && endMs > 0 ? endMs : 0;
+  return {
+    hasSchedule: Boolean(validStart || validEnd),
+    startIso: validStart ? startIso : "",
+    endIso: validEnd ? endIso : "",
+    startMs: validStart,
+    endMs: validEnd
+  };
+}
+
+export function getAssessmentEffectiveStatus(asm, nowMs = Date.now()) {
+  if (!asm) return { state: "inactive", label: "Nonaktif", openNow: false, hasSchedule: false, startMs: 0, endMs: 0 };
+  const sched = getAssessmentSchedule(asm);
+  if (!asm.is_active) {
+    return { state: "inactive", label: "Nonaktif", openNow: false, ...sched };
+  }
+  if (!sched.hasSchedule) {
+    return { state: "active", label: "Aktif", openNow: true, ...sched };
+  }
+  if (sched.startMs && nowMs < sched.startMs) {
+    return { state: "scheduled", label: "Terjadwal", openNow: false, ...sched };
+  }
+  if (sched.endMs && nowMs >= sched.endMs) {
+    return { state: "expired", label: "Jadwal Berakhir", openNow: false, ...sched };
+  }
+  return { state: "active", label: "Aktif", openNow: true, ...sched };
+}
+
+export function toLocalDateTimeInputValue(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function formatScheduleShortId(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
