@@ -60,6 +60,10 @@ function getExamDoubtfulStorageKey(studentId, assessmentId) {
   return `sapa_exam_doubt_${studentId}_${assessmentId}`;
 }
 
+function getExamOrderStorageKey(studentId, assessmentId) {
+  return `sapa_exam_order_${studentId}_${assessmentId}`;
+}
+
 function loadExamDoubtfulLocally(studentId, assessmentId) {
   try {
     const raw = localStorage.getItem(getExamDoubtfulStorageKey(studentId, assessmentId));
@@ -92,17 +96,102 @@ function hasQuestionStimulus(q) {
   );
 }
 
+function normalizeStimulusSignature(html) {
+  return String(html || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function getQuestionStimulusGroupKey(q) {
+  const grp = String(q?.stimulus_group || "").trim();
+  if (grp) return "grp:" + grp;
+  const hasText = hasMeaningfulHtmlContent(q?.stimulus_bacaan);
+  const imgUrl = String(q?.stimulus_img_url || "").trim();
+  if (hasText || imgUrl) {
+    const textSig = hasText ? normalizeStimulusSignature(q.stimulus_bacaan) : "";
+    return `stim:${textSig}|${imgUrl}`;
+  }
+  return "";
+}
+
+function hashStringSeed(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function createSeededRng(seedStr) {
+  let a = hashStringSeed(seedStr) || 1;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function fisherYatesShuffleUnits(units, rng) {
+  const arr = [...units];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 /**
- * Mengacak soal per kelompok tipe soal (PG, PGK, BS, MENJODOHKAN, ISIAN) agar tidak tercampur lintas tipe,
- * serta menjaga urutan soal yang memiliki Stimulus / Teks Bacaan tetap berurutan (tidak diacak).
+ * Pengacakan soal unik per murid & per sesi menggunakan Seeded Fisher-Yates Shuffle:
+ * 1. Mengelompokkan soal yang berbagi Stimulus / Teks Bacaan ke dalam 1 blok utuh terkunci (tidak diacak internal & tidak dipisah).
+ * 2. Mengacak level unit/blok per tipe soal agar tidak tercampur lintas tipe dan dijamin berbeda dari urutan asli (jika >= 2 unit).
+ * 3. Menyimpan urutan ID soal berdasarkan sessionId agar tetap konsisten saat halaman di-refresh di tengah ujian.
  */
-function orderAndShuffleQuestionsForExam(rawQuestions) {
+function orderAndShuffleQuestionsForExam(rawQuestions, student = null, asm = null, ses = null) {
   const sorted = [...(rawQuestions || [])].sort(
     (a, b) => Number(a.urutan || 0) - Number(b.urutan || 0)
   );
+  if (sorted.length <= 1) return sorted;
+
+  const stuId = String(student?.id || "");
+  const asmId = String(asm?.id || "");
+  const sesId = String(ses?.id || "");
+
+  // Cek urutan tersimpan untuk sesi pengerjaan ini agar konsisten saat refresh
+  if (stuId && asmId) {
+    try {
+      const rawSaved = localStorage.getItem(getExamOrderStorageKey(stuId, asmId));
+      if (rawSaved) {
+        const parsed = JSON.parse(rawSaved);
+        if (parsed && (!sesId || String(parsed.sessionId || "") === sesId) && Array.isArray(parsed.order)) {
+          const byId = new Map(sorted.map((q) => [String(q.id), q]));
+          const restored = [];
+          const seen = new Set();
+          parsed.order.forEach((qid) => {
+            const qObj = byId.get(String(qid));
+            if (qObj && !seen.has(String(qid))) {
+              seen.add(String(qid));
+              restored.push(qObj);
+            }
+          });
+          sorted.forEach((q) => {
+            if (!seen.has(String(q.id))) restored.push(q);
+          });
+          if (restored.length === sorted.length) return restored;
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Kelompokkan per tipe soal, lalu bentuk unit (soal mandiri atau blok stimulus terkunci)
   const typeOrder = [];
   const groups = new Map();
-
   sorted.forEach((q) => {
     const tipe = String(q.tipe || "PG").trim().toUpperCase();
     if (!groups.has(tipe)) {
@@ -112,30 +201,52 @@ function orderAndShuffleQuestionsForExam(rawQuestions) {
     groups.get(tipe).push(q);
   });
 
+  const seedSource = `${asmId}|${stuId}|${student?.token || ""}|${sesId || ses?.started_at || ses?.created_at || Date.now()}`;
+  const rng = createSeededRng(seedSource);
   const result = [];
+
   typeOrder.forEach((tipe) => {
     const items = groups.get(tipe) || [];
-    const freeIndices = [];
-    const freePool = [];
+    const units = [];
+    const stimBlockMap = new Map();
 
-    items.forEach((q, idx) => {
-      if (!hasQuestionStimulus(q)) {
-        freeIndices.push(idx);
-        freePool.push(q);
+    items.forEach((q) => {
+      const stimKey = getQuestionStimulusGroupKey(q);
+      if (stimKey) {
+        if (!stimBlockMap.has(stimKey)) {
+          const block = { key: stimKey, items: [] };
+          stimBlockMap.set(stimKey, block);
+          units.push(block);
+        }
+        stimBlockMap.get(stimKey).items.push(q);
+      } else {
+        units.push({ key: `q:${q.id}`, items: [q] });
       }
     });
 
-    for (let i = freePool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [freePool[i], freePool[j]] = [freePool[j], freePool[i]];
+    let arrangedUnits = [...units];
+    if (units.length >= 2) {
+      const origKeys = units.map((u) => u.key).join("||");
+      for (let attempt = 0; attempt < 6; attempt++) {
+        arrangedUnits = fisherYatesShuffleUnits(units, rng);
+        if (arrangedUnits.map((u) => u.key).join("||") !== origKeys) break;
+      }
+      if (arrangedUnits.map((u) => u.key).join("||") === origKeys) {
+        [arrangedUnits[0], arrangedUnits[1]] = [arrangedUnits[1], arrangedUnits[0]];
+      }
     }
 
-    const arranged = [...items];
-    freeIndices.forEach((slotIdx, poolIdx) => {
-      arranged[slotIdx] = freePool[poolIdx];
-    });
-    result.push(...arranged);
+    arrangedUnits.forEach((unit) => result.push(...unit.items));
   });
+
+  if (stuId && asmId) {
+    try {
+      localStorage.setItem(
+        getExamOrderStorageKey(stuId, asmId),
+        JSON.stringify({ sessionId: sesId, order: result.map((q) => String(q.id)) })
+      );
+    } catch (_) {}
+  }
 
   return result;
 }
@@ -160,6 +271,7 @@ function clearExamStartStorage(studentId, assessmentId) {
     localStorage.removeItem(getExamStartStorageKey(studentId, assessmentId));
     localStorage.removeItem(getExamAnswersStorageKey(studentId, assessmentId));
     localStorage.removeItem(getExamDoubtfulStorageKey(studentId, assessmentId));
+    localStorage.removeItem(getExamOrderStorageKey(studentId, assessmentId));
   } catch (_) {}
 }
 
@@ -659,8 +771,6 @@ async function startOrResumeStudentExam(assessmentId) {
     return;
   }
 
-  const questions = orderAndShuffleQuestionsForExam(rawQuestions);
-
   let ses = state.data.exam_sessions.find(
     (s) => String(s.assessment_id) === String(asm.id) && String(s.student_id) === String(student.id)
   );
@@ -691,6 +801,8 @@ async function startOrResumeStudentExam(assessmentId) {
     if (!ses.started_at && !ses.created_at) ses.started_at = startedIso;
     state.data.exam_sessions.push(ses);
   }
+
+  const questions = orderAndShuffleQuestionsForExam(rawQuestions, student, asm, ses);
 
   let savedAnswers = {};
   try {
