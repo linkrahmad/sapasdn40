@@ -71,9 +71,17 @@ export function renderDashboardPage() {
             </div>
 
             <div class="space-y-1 pt-0.5">
-              <h2 class="text-xl sm:text-2xl font-extrabold tracking-tight text-white sapa-stagger-2">
-                Selamat Datang, ${escapeHtml(prof.nama_lengkap || "Pengguna")}
-              </h2>
+              ${(() => {
+                const welcomeText = `Selamat Datang, ${prof.nama_lengkap || "Pengguna"}`;
+                const alreadyTyped = typeof window !== "undefined" && window.__sapaTypewriterDoneFor === welcomeText;
+                return `
+                  <h2 id="sapa-hero-welcome-title"
+                    data-typewriter-text="${escapeHtml(welcomeText)}"
+                    class="text-xl sm:text-2xl font-extrabold tracking-tight text-white min-h-[1.35em] leading-snug">
+                    <span class="sapa-tw-output">${alreadyTyped ? escapeHtml(welcomeText) : ""}</span><span class="sapa-typewriter-cursor ${alreadyTyped ? "is-done" : ""}" aria-hidden="true"></span>
+                  </h2>
+                `;
+              })()}
               <p class="text-xs sm:text-sm text-blue-100/90 leading-relaxed max-w-2xl sapa-stagger-3">
                 Anda masuk sebagai <strong class="text-white font-semibold">${escapeHtml(roleDisplay)}</strong>. Pantau ringkasan rombongan belajar, mata pelajaran, kehadiran murid, pelaksanaan asesmen, dan ketuntasan nilai secara real-time.
               </p>
@@ -748,6 +756,42 @@ export function renderDashboardPage() {
 
 export function bindDashboardEvents() {
   const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+  // Typewriter motion pada judul Selamat Datang
+  if (window.__sapaTypewriterTimerId) {
+    clearTimeout(window.__sapaTypewriterTimerId);
+    window.__sapaTypewriterTimerId = null;
+  }
+  const twHeading = document.getElementById("sapa-hero-welcome-title");
+  if (twHeading) {
+    const fullText = twHeading.getAttribute("data-typewriter-text") || "";
+    const outEl = twHeading.querySelector(".sapa-tw-output");
+    const cursorEl = twHeading.querySelector(".sapa-typewriter-cursor");
+    if (outEl) {
+      if (reducedMotion || window.__sapaTypewriterDoneFor === fullText) {
+        outEl.textContent = fullText;
+        if (cursorEl) cursorEl.classList.add("is-done");
+      } else {
+        let idx = 0;
+        const stepMs = 38;
+        const typeNext = () => {
+          if (!document.body.contains(outEl)) return;
+          idx += 1;
+          outEl.textContent = fullText.slice(0, idx);
+          if (idx < fullText.length) {
+            window.__sapaTypewriterTimerId = setTimeout(typeNext, stepMs);
+          } else {
+            window.__sapaTypewriterDoneFor = fullText;
+            window.__sapaTypewriterTimerId = setTimeout(() => {
+              if (cursorEl) cursorEl.classList.add("is-done");
+            }, 900);
+          }
+        };
+        window.__sapaTypewriterTimerId = setTimeout(typeNext, 120);
+      }
+    }
+  }
+
   const rings = document.querySelectorAll(".sapa-radial-ring[data-target-offset]");
   const pctLabels = document.querySelectorAll(".sapa-radial-pct[data-target-pct]");
 
