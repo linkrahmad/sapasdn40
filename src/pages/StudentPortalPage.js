@@ -1,7 +1,17 @@
 import { MAX_EXAM_VIOLATIONS } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, formatDurationClock, formatQuestionTypeBadge, getProfileInitials, renderSapaLogoBadge, showToast } from "../utils/formatters.js";
+import {
+  escapeHtml,
+  formatDurationClock,
+  formatQuestionTypeBadge,
+  getProfileInitials,
+  renderSapaLogoBadge,
+  showToast,
+  getAssessmentEffectiveStatus,
+  getAssessmentSchedule,
+  formatScheduleShortId
+} from "../utils/formatters.js";
 import { computeAssessmentScore, parseStructuredOptions } from "../utils/scoring.js";
 import { fetchAllData } from "../services/dataService.js";
 import { logoutSession, forceStudentLogoutToLogin } from "../services/authService.js";
@@ -149,9 +159,12 @@ function resolveExamSessionTiming(studentId, asm, ses) {
   }
   localStorage.setItem(getExamStartStorageKey(studentId, asm.id), String(startMs));
 
-  const endMs = startMs + durasiMs;
+  const durasiEndMs = startMs + durasiMs;
+  const sched = getAssessmentSchedule(asm);
+  const hasScheduleCap = sched.endMs > 0 && sched.endMs < durasiEndMs;
+  const endMs = sched.endMs > 0 ? Math.min(durasiEndMs, sched.endMs) : durasiEndMs;
   const remainingSeconds = Math.max(0, Math.floor((endMs - Date.now()) / 1000));
-  return { startMs, endMs, remainingSeconds };
+  return { startMs, endMs, remainingSeconds, closedBySchedule: hasScheduleCap };
 }
 
 async function enterExamFullscreenSafe() {
@@ -225,17 +238,33 @@ function startPortalTimersAndFullscreenGuard() {
 
   const tickPortalTimers = () => {
     if (state._activeExam || state.session?.role !== "student") return;
+    const nowMs = Date.now();
+    let shouldRefreshScheduleUi = false;
+
+    document.querySelectorAll("[data-portal-open-at]").forEach((el) => {
+      const openAt = Number(el.getAttribute("data-portal-open-at") || 0);
+      if (openAt && nowMs >= openAt) shouldRefreshScheduleUi = true;
+    });
+    document.querySelectorAll("[data-portal-close-at]").forEach((el) => {
+      const closeAt = Number(el.getAttribute("data-portal-close-at") || 0);
+      if (closeAt && nowMs >= closeAt) shouldRefreshScheduleUi = true;
+    });
+
     document.querySelectorAll("[data-portal-timer-asm]").forEach((el) => {
       const endMs = Number(el.getAttribute("data-end-ms") || 0);
       const asmId = el.getAttribute("data-portal-timer-asm");
       const sesId = el.getAttribute("data-ses-id");
       if (!endMs) return;
-      const rem = Math.max(0, Math.floor((endMs - Date.now()) / 1000));
+      const rem = Math.max(0, Math.floor((endMs - nowMs) / 1000));
       el.textContent = `Sisa Waktu: ${formatDurationClock(rem)}`;
       if (rem <= 0 && asmId && sesId) {
         autoSubmitExpiredPortalSession(asmId, sesId);
       }
     });
+
+    if (shouldRefreshScheduleUi) {
+      triggerRender();
+    }
   };
 
   tickPortalTimers();
@@ -299,7 +328,7 @@ async function saveActiveExamProgressToServer() {
   } catch (_) {}
 }
 
-async function finishAndSubmitActiveExam(isAutoTimeout = false) {
+async function finishAndSubmitActiveExam(isAutoTimeout = false, isScheduleClosed = false) {
   const ex = state._activeExam;
   const supabaseClient = getSupabaseClient();
   if (!ex || isSubmittingExam) return;
@@ -354,7 +383,8 @@ async function finishAndSubmitActiveExam(isAutoTimeout = false) {
     open: true,
     title: completedAsmTitle,
     mapel: completedAsmMapel,
-    isAutoTimeout: Boolean(isAutoTimeout)
+    isAutoTimeout: Boolean(isAutoTimeout),
+    isScheduleClosed: Boolean(isScheduleClosed)
   };
   await fetchAllData(false);
   triggerRender();
@@ -363,16 +393,79 @@ async function finishAndSubmitActiveExam(isAutoTimeout = false) {
   }
 }
 
+function renderExamTimeToastDom(alertObj) {
+  const host = document.getElementById("sapa-exam-time-toast");
+  if (!host) return;
+  if (!alertObj) {
+    host.className = "fixed top-[66px] left-1/2 -translate-x-1/2 z-40 max-w-lg w-[92vw] pointer-events-none opacity-0 transition-all duration-300";
+    host.innerHTML = "";
+    return;
+  }
+  const isCritical = alertObj.level === "rose";
+  const boxCls = isCritical ? "sapa-exam-time-toast-rose" : "sapa-exam-time-toast-amber";
+  host.className = `fixed top-[66px] left-1/2 -translate-x-1/2 z-40 max-w-lg w-[92vw] pointer-events-auto opacity-100 transition-all duration-300`;
+  host.innerHTML = `
+    <div role="status" class="${boxCls} rounded-2xl border px-4 py-2.5 shadow-lg backdrop-blur-md flex items-center gap-3">
+      <div class="w-8 h-8 rounded-xl ${isCritical ? "bg-rose-500/20 text-rose-600" : "bg-amber-500/20 text-amber-600"} flex items-center justify-center shrink-0 animate-pulse">
+        <i data-lucide="alarm-clock" class="w-4 h-4"></i>
+      </div>
+      <p class="text-xs sm:text-[13px] font-bold leading-snug flex-1">${escapeHtml(alertObj.text)}</p>
+      <button type="button" id="btn-close-exam-time-toast" aria-label="Tutup Peringatan"
+        class="w-7 h-7 rounded-lg hover:bg-black/10 flex items-center justify-center text-sm font-extrabold shrink-0 transition">&times;</button>
+    </div>
+  `;
+  if (window.lucide?.createIcons) window.lucide.createIcons();
+  document.getElementById("btn-close-exam-time-toast")?.addEventListener("click", () => {
+    if (state._activeExam) state._activeExam.activeTimeAlert = null;
+    renderExamTimeToastDom(null);
+  });
+}
+
+function showExamTimeWarningBanner(level, text) {
+  if (!state._activeExam) return;
+  const alertObj = { level, text };
+  state._activeExam.activeTimeAlert = alertObj;
+  renderExamTimeToastDom(alertObj);
+  if (window.__sapaExamTimeToastTimer) clearTimeout(window.__sapaExamTimeToastTimer);
+  window.__sapaExamTimeToastTimer = setTimeout(() => {
+    if (state._activeExam) state._activeExam.activeTimeAlert = null;
+    renderExamTimeToastDom(null);
+  }, 9000);
+}
+
 function startExamTimersAndListeners() {
   stopExamTimersAndListeners();
 
   const syncRemainingClock = () => {
-    if (!state._activeExam) return;
-    const rem = Math.max(0, Math.floor((state._activeExam.examEndMs - Date.now()) / 1000));
-    state._activeExam.remainingSeconds = rem;
+    const ex = state._activeExam;
+    if (!ex) return;
+    const eff = getAssessmentEffectiveStatus(ex.assessment);
+    if (!eff.openNow && eff.state === "expired") {
+      finishAndSubmitActiveExam(true, true);
+      return;
+    }
+    const rem = Math.max(0, Math.floor((ex.examEndMs - Date.now()) / 1000));
+    ex.remainingSeconds = rem;
     const timerEl = document.getElementById("exam-timer-display");
     if (timerEl) timerEl.textContent = formatDurationClock(rem);
-    if (rem <= 0) finishAndSubmitActiveExam(true);
+
+    if (rem > 60 && rem <= 300 && !ex.warned5Min) {
+      ex.warned5Min = true;
+      showExamTimeWarningBanner(
+        "amber",
+        "Waktu ujian tersisa 5 menit lagi. Periksa kembali jawaban Anda sebelum asesmen ditutup otomatis."
+      );
+    } else if (rem > 0 && rem <= 60 && !ex.warned1Min) {
+      ex.warned1Min = true;
+      showExamTimeWarningBanner(
+        "rose",
+        "Waktu ujian tersisa 1 menit lagi! Jawaban akan otomatis disimpan saat waktu habis."
+      );
+    }
+
+    if (rem <= 0) {
+      finishAndSubmitActiveExam(true, Boolean(ex.closedBySchedule));
+    }
   };
 
   syncRemainingClock();
@@ -480,6 +573,18 @@ async function startOrResumeStudentExam(assessmentId) {
   const asm = state.data.assessments.find((a) => String(a.id) === String(assessmentId));
   if (!asm) return;
 
+  const eff = getAssessmentEffectiveStatus(asm);
+  if (!eff.openNow) {
+    showToast(
+      eff.state === "scheduled"
+        ? `Asesmen ini baru dibuka pada ${formatScheduleShortId(eff.startIso)}.`
+        : "Waktu jadwal asesmen ini telah berakhir dan ditutup otomatis.",
+      "warning"
+    );
+    triggerRender();
+    return;
+  }
+
   const rawQuestions = state.data.questions
     .filter((q) => String(q.assessment_id) === String(asm.id))
     .sort((a, b) => Number(a.urutan || 0) - Number(b.urutan || 0));
@@ -545,11 +650,15 @@ async function startOrResumeStudentExam(assessmentId) {
     violations: Number(ses.pelanggaran_fokus || 0),
     examStartMs: timing.startMs,
     examEndMs: timing.endMs,
-    remainingSeconds: timing.remainingSeconds
+    remainingSeconds: timing.remainingSeconds,
+    closedBySchedule: Boolean(timing.closedBySchedule),
+    warned5Min: false,
+    warned1Min: false,
+    activeTimeAlert: null
   };
 
   if (timing.remainingSeconds <= 0) {
-    await finishAndSubmitActiveExam(true);
+    await finishAndSubmitActiveExam(true, Boolean(timing.closedBySchedule));
     return;
   }
 
@@ -733,6 +842,9 @@ export function renderStudentPortalPage() {
                       const qCount = state.data.questions.filter((q) => String(q.assessment_id) === String(a.id)).length;
                       const isOngoing = status === "berlangsung";
                       const timing = isOngoing ? resolveExamSessionTiming(stu.id, a, ses) : null;
+                      const eff = getAssessmentEffectiveStatus(a);
+                      const isScheduledLocked = status !== "selesai" && eff.state === "scheduled";
+                      const isScheduleExpired = status !== "selesai" && eff.state === "expired";
 
                       const statusBadge =
                         status === "selesai"
@@ -742,6 +854,13 @@ export function renderStudentPortalPage() {
                             </span>`
                           : status === "terkunci_pelanggaran"
                           ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[10px] font-bold">Terkunci</span>`
+                          : isScheduleExpired
+                          ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[10px] font-bold">Jadwal Berakhir</span>`
+                          : isScheduledLocked
+                          ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10px] font-bold inline-flex items-center gap-1">
+                              <i data-lucide="clock" class="w-3 h-3"></i>
+                              <span>Terjadwal</span>
+                            </span>`
                           : isOngoing
                           ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold inline-flex items-center gap-1">
                               <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
@@ -751,12 +870,16 @@ export function renderStudentPortalPage() {
 
                       return `
                         <div class="p-4 rounded-2xl border ${
-                          isOngoing
+                          isOngoing && !isScheduleExpired
                             ? "border-amber-300 bg-amber-50/30 ring-1 ring-amber-300/40"
                             : status === "selesai"
                             ? "border-emerald-200/80 bg-emerald-50/15 opacity-90"
+                            : isScheduledLocked
+                            ? "border-blue-200 bg-blue-50/30"
                             : "border-slate-200/90 bg-slate-50/60"
-                        } flex flex-col justify-between gap-3 shadow-2xs hover:shadow-md transition">
+                        } flex flex-col justify-between gap-3 shadow-2xs hover:shadow-md transition"
+                          ${isScheduledLocked && eff.startMs ? `data-portal-open-at="${eff.startMs}"` : ""}
+                          ${!isScheduleExpired && eff.endMs ? `data-portal-close-at="${eff.endMs}"` : ""}>
                           <div class="space-y-2">
                             <div class="flex items-start justify-between gap-1.5">
                               <span class="px-2 py-0.5 rounded-md bg-blue-50 text-[#0B192C] border border-blue-200/70 text-[10px] font-bold truncate max-w-[160px]" title="${escapeHtml(a.mata_pelajaran)}">
@@ -772,6 +895,15 @@ export function renderStudentPortalPage() {
                               <span>&bull;</span>
                               <span>${a.durasi || 60} Menit</span>
                             </div>
+
+                            ${
+                              eff.hasSchedule
+                                ? `<div class="px-2.5 py-1.5 rounded-lg bg-blue-50/70 border border-blue-200/70 text-[10px] text-blue-900 space-y-0.5">
+                                    ${eff.startIso ? `<div>Buka: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
+                                    ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
+                                  </div>`
+                                : ""
+                            }
 
                             ${
                               isOngoing && timing
@@ -790,6 +922,10 @@ export function renderStudentPortalPage() {
                               ? `<div class="py-2 px-3 rounded-xl bg-emerald-100 text-emerald-800 text-[11px] font-bold text-center border border-emerald-200">✓ Selesai Dikerjakan</div>`
                               : status === "terkunci_pelanggaran"
                               ? `<div class="py-2 px-3 rounded-xl bg-rose-100 text-rose-800 text-[11px] font-bold text-center border border-rose-200">Terkunci Pengawas</div>`
+                              : isScheduleExpired
+                              ? `<div class="py-2 px-3 rounded-xl bg-rose-50 text-rose-700 text-[11px] font-bold text-center border border-rose-200">Asesmen Sudah Ditutup</div>`
+                              : isScheduledLocked
+                              ? `<button type="button" disabled class="w-full py-2 px-3 rounded-xl bg-blue-100/80 text-blue-800 text-[11px] font-bold text-center border border-blue-200 cursor-not-allowed">Belum Dibuka (Terjadwal)</button>`
                               : `<button type="button" data-student-start-exam="${a.id}" data-is-resume="${isOngoing ? "1" : "0"}"
                                   class="w-full py-2 px-3 rounded-xl ${
                                     isOngoing
@@ -842,6 +978,8 @@ function renderFocusExamScreen() {
           </div>
         </div>
       </header>
+
+      <div id="sapa-exam-time-toast" class="fixed top-[66px] left-1/2 -translate-x-1/2 z-40 max-w-lg w-[92vw] pointer-events-none opacity-0 transition-all duration-300"></div>
 
       <div class="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 ${
         state._violationModal?.open ? "opacity-0 invisible pointer-events-none select-none" : ""
@@ -1174,7 +1312,11 @@ function renderStudentExamModals() {
           <h3 class="text-lg font-extrabold text-[#0B192C]">Ujian Telah Diselesaikan</h3>
           <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
             Terima kasih! Jawaban Anda untuk <strong>${escapeHtml(tm.title)}</strong> (${escapeHtml(tm.mapel)}) telah berhasil dikumpulkan${
-              tm.isAutoTimeout ? " secara otomatis karena waktu habis" : ""
+              tm.isScheduleClosed
+                ? " secara otomatis karena waktu jadwal asesmen telah berakhir"
+                : tm.isAutoTimeout
+                ? " secara otomatis karena waktu habis"
+                : ""
             }.
           </p>
           <button type="button" id="btn-close-post-exam" class="w-full py-2.5 rounded-xl bg-[#0B192C] text-white text-xs font-bold">Kembali ke Portal Murid</button>
@@ -1263,6 +1405,7 @@ export function bindStudentPortalEvents() {
 
   const ex = state._activeExam;
   if (!ex) return;
+  if (ex.activeTimeAlert) renderExamTimeToastDom(ex.activeTimeAlert);
   const q = ex.questions[ex.currentIndex];
   const tipe = String(q.tipe || "PG").toUpperCase();
 
