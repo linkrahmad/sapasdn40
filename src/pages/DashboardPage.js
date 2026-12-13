@@ -73,12 +73,11 @@ export function renderDashboardPage() {
             <div class="space-y-1 pt-0.5">
               ${(() => {
                 const welcomeText = `Selamat Datang, ${prof.nama_lengkap || "Pengguna"}`;
-                const alreadyTyped = typeof window !== "undefined" && window.__sapaTypewriterDoneFor === welcomeText;
                 return `
                   <h2 id="sapa-hero-welcome-title"
                     data-typewriter-text="${escapeHtml(welcomeText)}"
                     class="text-xl sm:text-2xl font-extrabold tracking-tight text-white min-h-[1.35em] leading-snug">
-                    <span class="sapa-tw-output">${alreadyTyped ? escapeHtml(welcomeText) : ""}</span><span class="sapa-typewriter-cursor ${alreadyTyped ? "is-done" : ""}" aria-hidden="true"></span>
+                    <span class="sapa-tw-output"></span><span class="sapa-typewriter-cursor" aria-hidden="true"></span>
                   </h2>
                 `;
               })()}
@@ -757,7 +756,7 @@ export function renderDashboardPage() {
 export function bindDashboardEvents() {
   const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
-  // Typewriter motion pada judul Selamat Datang
+  // Continuous Looping Typewriter motion pada judul Selamat Datang
   if (window.__sapaTypewriterTimerId) {
     clearTimeout(window.__sapaTypewriterTimerId);
     window.__sapaTypewriterTimerId = null;
@@ -768,26 +767,35 @@ export function bindDashboardEvents() {
     const outEl = twHeading.querySelector(".sapa-tw-output");
     const cursorEl = twHeading.querySelector(".sapa-typewriter-cursor");
     if (outEl) {
-      if (reducedMotion || window.__sapaTypewriterDoneFor === fullText) {
+      if (reducedMotion) {
         outEl.textContent = fullText;
         if (cursorEl) cursorEl.classList.add("is-done");
       } else {
         let idx = 0;
-        const stepMs = 38;
-        const typeNext = () => {
+        let isDeleting = false;
+        const stepLoop = () => {
           if (!document.body.contains(outEl)) return;
-          idx += 1;
-          outEl.textContent = fullText.slice(0, idx);
-          if (idx < fullText.length) {
-            window.__sapaTypewriterTimerId = setTimeout(typeNext, stepMs);
+          if (!isDeleting) {
+            idx = Math.min(fullText.length, idx + 1);
+            outEl.textContent = fullText.slice(0, idx);
+            if (idx < fullText.length) {
+              window.__sapaTypewriterTimerId = setTimeout(stepLoop, 45);
+            } else {
+              isDeleting = true;
+              window.__sapaTypewriterTimerId = setTimeout(stepLoop, 2700);
+            }
           } else {
-            window.__sapaTypewriterDoneFor = fullText;
-            window.__sapaTypewriterTimerId = setTimeout(() => {
-              if (cursorEl) cursorEl.classList.add("is-done");
-            }, 900);
+            idx = Math.max(0, idx - 1);
+            outEl.textContent = fullText.slice(0, idx);
+            if (idx > 0) {
+              window.__sapaTypewriterTimerId = setTimeout(stepLoop, 25);
+            } else {
+              isDeleting = false;
+              window.__sapaTypewriterTimerId = setTimeout(stepLoop, 500);
+            }
           }
         };
-        window.__sapaTypewriterTimerId = setTimeout(typeNext, 120);
+        window.__sapaTypewriterTimerId = setTimeout(stepLoop, 120);
       }
     }
   }
