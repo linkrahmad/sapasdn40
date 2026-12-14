@@ -1,7 +1,7 @@
 import { normalizeJenisSumatif } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state } from "../state/store.js";
-import { formatScoreNumber } from "./formatters.js";
+import { formatScoreNumber, matchesSemesterFilter } from "./formatters.js";
 import { getClassKktpConfig, determineCapaianKategori } from "./sasRekap.js";
 
 function averageValid(nums) {
@@ -110,7 +110,7 @@ export function computeStudentReportData({ tahunPelajaran, semester, kelas, mape
   // Filter asesmen STRICT sesuai (kelas, mapel, semester, tahunPelajaran)
   const matchedAsms = (state.data.assessments || []).filter((a) => {
     if (String(a.mata_pelajaran || "").trim().toUpperCase() !== upperMapel) return false;
-    if (semester && String(a.semester || "").trim() !== String(semester).trim()) return false;
+    if (!matchesSemesterFilter(a.semester, semester)) return false;
     if (tahunPelajaran && String(a.tahun_pelajaran || "").trim() !== String(tahunPelajaran).trim()) return false;
     const target = String(a.kelas_target || "Semua Kelas").trim();
     if (target.toLowerCase() === "semua kelas") return true;
