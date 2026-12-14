@@ -1,5 +1,5 @@
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, formatIndonesianFullDate, formatScoreNumber, showToast } from "../utils/formatters.js";
+import { escapeHtml, formatIndonesianFullDate, formatScoreNumber, showToast, formatSemesterDisplayLabel } from "../utils/formatters.js";
 import { getResolvedPrintSignatureContext } from "../services/printIdentityService.js";
 import {
   exportTableToPdf,
@@ -111,7 +111,7 @@ function extractTabularDataForPreview() {
     const students = state.data.students.filter((s) => s.kelas === kelas);
     return {
       title: "REKAPITULASI NILAI & KETUNTASAN KKTP",
-      subtitle: `Asesmen: ${asm?.judul || "-"} | Mapel: ${asm?.mata_pelajaran || "-"} | Kelas: ${kelas} | KKTP: ${kktp}`,
+      subtitle: `Asesmen: ${asm?.judul || "-"} | Mapel: ${asm?.mata_pelajaran || "-"} | Kelas: ${kelas} | Semester: ${formatSemesterDisplayLabel(asm?.semester || state.filters.rekapPackageSemester)} | KKTP: ${kktp}`,
       headers: ["No", "Nama Murid", "L/P", "Nilai", "Status Ketuntasan"],
       rows: students.map((s, idx) => {
         const ses = state.data.exam_sessions.find(
@@ -384,7 +384,7 @@ export function buildDocumentPreviewSheetHtml() {
     const report = computeStudentReportData(params);
     const { tahunPelajaran, semester, kelas, mapel, slmAsms, rows, columnAverages } = report;
     const slmCount = Math.max(1, slmAsms.length);
-    const semTitle = semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
+    const semTitle = semester === "ALL" ? "SEMUA SEMESTER" : semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
     return `
       <div class="doc-paper-sheet ${sizeCls}">
         <div style="text-align:center; font-weight:bold; font-size:12pt;">LAPORAN HASIL BELAJAR MURID</div>
@@ -617,7 +617,7 @@ export function buildDocumentPreviewSheetHtml() {
             <td style="width:140px; font-weight:bold;">KELAS</td><td style="width:220px;">: ${escapeHtml(kelas)}</td>
             <td style="text-align:right; font-size:8.5pt;">KKTP: <strong>${kktpConfig.kktp}</strong> (BI: ${kktpConfig.butuhMin}-${kktpConfig.butuhMax}, B: ${kktpConfig.berkMin}-${kktpConfig.berkMax}, L: ${kktpConfig.layakMin}-${kktpConfig.layakMax}, M: ${kktpConfig.mahirMin}-${kktpConfig.mahirMax})</td>
           </tr>
-          <tr><td style="font-weight:bold;">SEMESTER</td><td colspan="2">: ${escapeHtml(semester)}</td></tr>
+          <tr><td style="font-weight:bold;">SEMESTER</td><td colspan="2">: ${escapeHtml(formatSemesterDisplayLabel(semester))}</td></tr>
           <tr><td style="font-weight:bold;">TAHUN PELAJARAN</td><td colspan="2">: ${escapeHtml(tahunPelajaran)}</td></tr>
         </table>
         <table style="width:100%; border-collapse:collapse; font-size:8.5pt;">
