@@ -1,5 +1,5 @@
 import { state } from "../state/store.js";
-import { formatScoreNumber, formatIndonesianFullDate, showToast } from "../utils/formatters.js";
+import { formatScoreNumber, formatIndonesianFullDate, showToast, formatSemesterDisplayLabel } from "../utils/formatters.js";
 import { getAllowedClasses, isStudentActive } from "../utils/permissions.js";
 import { getResolvedPrintSignatureContext } from "./printIdentityService.js";
 
@@ -186,7 +186,7 @@ export function exportRekapExcel(kelas, assessmentId) {
 
   const aoa = [
     [`REKAPITULASI NILAI & KETUNTASAN KKTP - ${state.settings.school.schoolName}`],
-    [`Asesmen: ${asm?.judul || "-"} | Mapel: ${asm?.mata_pelajaran || "-"} | Kelas: ${kelas} | KKTP: ${kktp}`],
+    [`Asesmen: ${asm?.judul || "-"} | Mapel: ${asm?.mata_pelajaran || "-"} | Kelas: ${kelas} | Semester: ${formatSemesterDisplayLabel(asm?.semester || state.filters.rekapPackageSemester)} | KKTP: ${kktp}`],
     [],
     ["No", "Nama Murid", "L/P", "Nilai", "Status Ketuntasan"]
   ];
@@ -382,7 +382,7 @@ export function exportSasRekapExcel(sasData) {
     ["REKAP NILAI SUMATIF AKHIR SEMESTER"],
     [school.schoolName || "SD NEGERI 40 BANDA ACEH"],
     [`KELAS : ${kelas}`],
-    [`SEMESTER : ${semester}`],
+    [`SEMESTER : ${formatSemesterDisplayLabel(semester)}`],
     [`TAHUN PELAJARAN : ${tahunPelajaran}`],
     [`KKTP : ${kktpConfig.kktp} (Butuh Intervensi: ${kktpConfig.butuhMin}-${kktpConfig.butuhMax} | Berkembang: ${kktpConfig.berkMin}-${kktpConfig.berkMax} | Layak: ${kktpConfig.layakMin}-${kktpConfig.layakMax} | Mahir: ${kktpConfig.mahirMin}-${kktpConfig.mahirMax})`],
     [],
@@ -478,7 +478,7 @@ export function exportSasRekapPdf(sasData) {
   doc.setFont("times", "normal");
   doc.setFontSize(9.5);
   doc.text(`KELAS : ${kelas}`, 14, 25);
-  doc.text(`SEMESTER : ${semester}`, 14, 30);
+  doc.text(`SEMESTER : ${formatSemesterDisplayLabel(semester)}`, 14, 30);
   doc.text(`TAHUN PELAJARAN : ${tahunPelajaran}`, 14, 35);
   doc.text(`KKTP Kelas: ${kktpConfig.kktp} (BI: ${kktpConfig.butuhMin}-${kktpConfig.butuhMax}, B: ${kktpConfig.berkMin}-${kktpConfig.berkMax}, L: ${kktpConfig.layakMin}-${kktpConfig.layakMax}, M: ${kktpConfig.mahirMin}-${kktpConfig.mahirMax})`, pageW - 14, 35, { align: "right" });
 
@@ -637,7 +637,7 @@ export async function exportSasRekapDocx(sasData) {
         children: [
           new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "REKAP NILAI SUMATIF AKHIR SEMESTER", bold: true, size: 24 })] }),
           new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: school.schoolName || "SD NEGERI 40 BANDA ACEH", bold: true, size: 20 })] }),
-          new Paragraph({ children: [new TextRun({ text: `KELAS : ${kelas}   |   SEMESTER : ${semester}   |   TAHUN PELAJARAN : ${tahunPelajaran}`, size: 18 })] }),
+          new Paragraph({ children: [new TextRun({ text: `KELAS : ${kelas}   |   SEMESTER : ${formatSemesterDisplayLabel(semester)}   |   TAHUN PELAJARAN : ${tahunPelajaran}`, size: 18 })] }),
           new Paragraph({ children: [new TextRun({ text: `KKTP : ${kktpConfig.kktp} (Butuh Intervensi: ${kktpConfig.butuhMin}-${kktpConfig.butuhMax}, Berkembang: ${kktpConfig.berkMin}-${kktpConfig.berkMax}, Layak: ${kktpConfig.layakMin}-${kktpConfig.layakMax}, Mahir: ${kktpConfig.mahirMin}-${kktpConfig.mahirMax})`, size: 16 })] }),
           new Paragraph({ text: "" }),
           new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [headerRow1, headerRow2, ...dataRows] }),
@@ -665,7 +665,7 @@ export function exportStudentReportExcel(report) {
   const { tahunPelajaran, semester, kelas, mapel, slmAsms, rows, columnAverages } = report;
   const school = state.settings.school || {};
   const slmCount = Math.max(1, slmAsms.length);
-  const semTitle = semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
+  const semTitle = semester === "ALL" ? "SEMUA SEMESTER" : semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
 
   const aoa = [
     ["LAPORAN HASIL BELAJAR MURID"],
@@ -779,7 +779,7 @@ export function exportStudentReportPdf(report) {
   const sig = getResolvedPrintSignatureContext("student_report", { kelas }, kelas);
   const pageW = doc.internal.pageSize.getWidth();
   const slmCount = Math.max(1, slmAsms.length);
-  const semTitle = semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
+  const semTitle = semester === "ALL" ? "SEMUA SEMESTER" : semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
 
   doc.setFont("times", "bold");
   doc.setFontSize(12);
@@ -896,7 +896,7 @@ export async function exportStudentReportDocx(report) {
   const school = state.settings.school || {};
   const sig = getResolvedPrintSignatureContext("student_report", { kelas }, kelas);
   const slmCount = Math.max(1, slmAsms.length);
-  const semTitle = semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
+  const semTitle = semester === "ALL" ? "SEMUA SEMESTER" : semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
 
   const makeCell = (text, opts = {}) =>
     new TableCell({
