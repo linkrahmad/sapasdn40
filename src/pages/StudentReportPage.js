@@ -38,7 +38,7 @@ export function renderStudentReportPage() {
   const { slmAsms, rows, columnAverages, kktpConfig } = report;
   const slmCount = Math.max(1, slmAsms.length);
   const schoolName = state.settings.school?.schoolName || "SD NEGERI 40 BANDA ACEH";
-  const semTitle = ctx.semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
+  const semTitle = ctx.semester === "ALL" ? "SEMUA SEMESTER" : ctx.semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
   const admin = isAdminUser(state.session?.profile);
   const weights = state.settings.reportWeights || { rapor: 50, guru: 50 };
 
@@ -55,8 +55,9 @@ export function renderStudentReportPage() {
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1">Semester</label>
           <select id="report-filter-semester" class="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold">
-            <option value="1 (Ganjil)" ${ctx.semester === "1 (Ganjil)" ? "selected" : ""}>1 (Ganjil)</option>
-            <option value="2 (Genap)" ${ctx.semester === "2 (Genap)" ? "selected" : ""}>2 (Genap)</option>
+            <option value="ALL" ${ctx.semester === "ALL" ? "selected" : ""}>Semua Semester</option>
+            <option value="1 (Ganjil)" ${ctx.semester === "1 (Ganjil)" ? "selected" : ""}>Semester 1 (Ganjil)</option>
+            <option value="2 (Genap)" ${ctx.semester === "2 (Genap)" ? "selected" : ""}>Semester 2 (Genap)</option>
           </select>
         </div>
         <div>
