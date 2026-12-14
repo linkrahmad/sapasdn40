@@ -10,7 +10,8 @@ import {
   saveLocalAssessmentSchedule,
   toLocalDateTimeInputValue,
   formatScheduleShortId,
-  getSubjectColorTheme
+  getSubjectColorTheme,
+  matchesSemesterFilter
 } from "../utils/formatters.js";
 import { getAllowedClasses, getAllowedSubjects, getAllowedAssessmentsForStaff, getSubjectShortLabel } from "../utils/permissions.js";
 import { parseStructuredOptions } from "../utils/scoring.js";
@@ -118,6 +119,7 @@ function renderAssessmentPackageListPage() {
   const qSearch = String(state.filters.asmSearch || "").trim().toLowerCase();
   const fMapel = state.filters.asmMapel || "ALL";
   const fKelas = state.filters.asmKelas || "ALL";
+  const fSemester = state.filters.asmSemester || "ALL";
   const fStatus = state.filters.asmStatus || "ALL";
   const fSort = state.filters.asmSort || "newest";
 
@@ -131,6 +133,7 @@ function renderAssessmentPackageListPage() {
       const target = String(a.kelas_target || "Semua Kelas");
       if (target.toLowerCase() !== "semua kelas" && !target.split(",").map((s) => s.trim()).includes(fKelas)) return false;
     }
+    if (!matchesSemesterFilter(a.semester, fSemester)) return false;
     if (fStatus === "ACTIVE" && !a.is_active) return false;
     if (fStatus === "INACTIVE" && a.is_active) return false;
     return true;
@@ -158,7 +161,7 @@ function renderAssessmentPackageListPage() {
           </button>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
           <input type="text" id="filter-asm-search" value="${escapeHtml(state.filters.asmSearch)}" placeholder="Cari judul atau mapel..."
             class="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm" />
           <select id="filter-asm-mapel" class="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
@@ -168,6 +171,11 @@ function renderAssessmentPackageListPage() {
           <select id="filter-asm-kelas" class="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
             <option value="ALL">Semua Kelas</option>
             ${allowedClasses.map((c) => `<option value="${escapeHtml(c)}" ${fKelas === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+          </select>
+          <select id="filter-asm-semester" class="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
+            <option value="ALL" ${fSemester === "ALL" ? "selected" : ""}>Semua Semester</option>
+            <option value="1 (Ganjil)" ${fSemester === "1 (Ganjil)" ? "selected" : ""}>Semester 1 (Ganjil)</option>
+            <option value="2 (Genap)" ${fSemester === "2 (Genap)" ? "selected" : ""}>Semester 2 (Genap)</option>
           </select>
           <select id="filter-asm-status" class="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
             <option value="ALL" ${fStatus === "ALL" ? "selected" : ""}>Semua Status</option>
@@ -941,6 +949,7 @@ export function bindAssessmentsEvents() {
   });
   document.getElementById("filter-asm-mapel")?.addEventListener("change", (e) => { state.filters.asmMapel = e.target.value; triggerRender(); });
   document.getElementById("filter-asm-kelas")?.addEventListener("change", (e) => { state.filters.asmKelas = e.target.value; triggerRender(); });
+  document.getElementById("filter-asm-semester")?.addEventListener("change", (e) => { state.filters.asmSemester = e.target.value; triggerRender(); });
   document.getElementById("filter-asm-status")?.addEventListener("change", (e) => { state.filters.asmStatus = e.target.value; triggerRender(); });
   document.getElementById("filter-asm-sort")?.addEventListener("change", (e) => { state.filters.asmSort = e.target.value; triggerRender(); });
 
