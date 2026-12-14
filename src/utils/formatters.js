@@ -293,3 +293,35 @@ export function getSubjectColorTheme(namaMapel) {
     dotCls: `sapa-subj-dot sapa-subj-dot-${key}`
   };
 }
+
+/**
+ * Normalisasi nilai semester menjadi "ALL", "1", atau "2".
+ */
+export function normalizeSemesterKey(val) {
+  const s = String(val || "").trim().toLowerCase();
+  if (!s || s === "all" || s === "semua" || s === "semua semester") return "ALL";
+  if (s === "1" || s.includes("ganjil") || /\b1\b/.test(s)) return "1";
+  if (s === "2" || s.includes("genap") || /\b2\b/.test(s)) return "2";
+  return s;
+}
+
+/**
+ * Cek apakah nilai semester asesmen cocok dengan filter semester yang dipilih.
+ */
+export function matchesSemesterFilter(assessmentSemester, selectedFilter) {
+  const target = normalizeSemesterKey(selectedFilter);
+  if (!target || target === "ALL") return true;
+  const asmKey = normalizeSemesterKey(assessmentSemester);
+  return asmKey === target;
+}
+
+/**
+ * Format label semester yang konsisten untuk tampilan UI, pratinjau cetak, dan ekspor dokumen.
+ */
+export function formatSemesterDisplayLabel(val) {
+  const key = normalizeSemesterKey(val);
+  if (key === "ALL") return "Semua Semester";
+  if (key === "1") return "1 (Ganjil)";
+  if (key === "2") return "2 (Genap)";
+  return String(val || "").trim() || "Semua Semester";
+}
