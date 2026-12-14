@@ -1,6 +1,6 @@
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state } from "../state/store.js";
-import { formatScoreNumber } from "./formatters.js";
+import { formatScoreNumber, matchesSemesterFilter } from "./formatters.js";
 
 const STORAGE_KEY_CLASS_KKTP = "sapa_class_kktp_settings_v1";
 
@@ -205,7 +205,7 @@ export function getSubjectShortInfo(fullName, subjectsMaster = []) {
 export function getSasAssessmentsForContext({ kelas, semester, tahunPelajaran }) {
   return (state.data.assessments || []).filter((a) => {
     if (String(a.jenis_sumatif || "").trim().toLowerCase() !== "sumatif akhir semester") return false;
-    if (semester && String(a.semester || "").trim() !== String(semester).trim()) return false;
+    if (!matchesSemesterFilter(a.semester, semester)) return false;
     if (tahunPelajaran && String(a.tahun_pelajaran || "").trim() !== String(tahunPelajaran).trim()) return false;
     const target = String(a.kelas_target || "Semua Kelas").trim();
     if (target.toLowerCase() === "semua kelas") return true;
