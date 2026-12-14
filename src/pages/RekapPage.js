@@ -1,6 +1,6 @@
 import { normalizeJenisSumatif } from "../lib/config.js";
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, formatScoreNumber, showToast } from "../utils/formatters.js";
+import { escapeHtml, formatScoreNumber, showToast, matchesSemesterFilter, formatSemesterDisplayLabel } from "../utils/formatters.js";
 import { getAllowedClasses, getAllowedAssessmentsForStaff, isAssessmentForClass, getSubjectShortLabel } from "../utils/permissions.js";
 import {
   exportRekapExcel,
@@ -91,16 +91,20 @@ export function renderRekapPage() {
   `;
 }
 
-function getFilteredPackageAssessments(jenisLabel, kelas) {
+function getFilteredPackageAssessments(jenisLabel, kelas, semester = "ALL") {
   const allowedAsms = getAllowedAssessmentsForStaff();
   return allowedAsms.filter(
-    (a) => normalizeJenisSumatif(a.jenis_sumatif) === jenisLabel && isAssessmentForClass(a, kelas)
+    (a) =>
+      normalizeJenisSumatif(a.jenis_sumatif) === jenisLabel &&
+      isAssessmentForClass(a, kelas) &&
+      matchesSemesterFilter(a.semester, semester)
   );
 }
 
 function renderPackageRekapTab(allowedClasses, jenisLabel) {
   const kelas = state.filters.rekapClass;
-  const filteredAsms = getFilteredPackageAssessments(jenisLabel, kelas);
+  const semester = state.filters.rekapPackageSemester || "ALL";
+  const filteredAsms = getFilteredPackageAssessments(jenisLabel, kelas, semester);
   if (!state.filters.rekapAssessmentId || !filteredAsms.some((a) => String(a.id) === String(state.filters.rekapAssessmentId))) {
     state.filters.rekapAssessmentId = filteredAsms[0]?.id || "";
   }
@@ -138,11 +142,19 @@ function renderPackageRekapTab(allowedClasses, jenisLabel) {
         </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Kelas</label>
           <select id="rekap-filter-class" class="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold">
             ${allowedClasses.map((c) => `<option value="${escapeHtml(c)}" ${kelas === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Semester</label>
+          <select id="rekap-filter-semester" class="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold">
+            <option value="ALL" ${semester === "ALL" ? "selected" : ""}>Semua Semester</option>
+            <option value="1 (Ganjil)" ${semester === "1 (Ganjil)" ? "selected" : ""}>Semester 1 (Ganjil)</option>
+            <option value="2 (Genap)" ${semester === "2 (Genap)" ? "selected" : ""}>Semester 2 (Genap)</option>
           </select>
         </div>
         <div>
@@ -256,8 +268,9 @@ function renderSasRekapTab(allowedClasses) {
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Semester</label>
           <select id="sas-filter-semester" class="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold">
-            <option value="1 (Ganjil)" ${ctx.semester === "1 (Ganjil)" ? "selected" : ""}>1 (Ganjil)</option>
-            <option value="2 (Genap)" ${ctx.semester === "2 (Genap)" ? "selected" : ""}>2 (Genap)</option>
+            <option value="ALL" ${ctx.semester === "ALL" ? "selected" : ""}>Semua Semester</option>
+            <option value="1 (Ganjil)" ${ctx.semester === "1 (Ganjil)" ? "selected" : ""}>Semester 1 (Ganjil)</option>
+            <option value="2 (Genap)" ${ctx.semester === "2 (Genap)" ? "selected" : ""}>Semester 2 (Genap)</option>
           </select>
         </div>
         <div>
@@ -342,7 +355,7 @@ function renderSasRekapTab(allowedClasses) {
         <h3 class="text-base font-extrabold text-[#0B192C] tracking-tight">LAPORAN HASIL SUMATIF AKHIR SEMESTER</h3>
         <div class="flex flex-wrap justify-center gap-x-6 gap-y-1 text-xs font-semibold text-slate-600">
           <span>KELAS : <strong class="text-slate-900">${escapeHtml(ctx.kelas)}</strong></span>
-          <span>SEMESTER : <strong class="text-slate-900">${escapeHtml(ctx.semester)}</strong></span>
+          <span>SEMESTER : <strong class="text-slate-900">${escapeHtml(formatSemesterDisplayLabel(ctx.semester))}</strong></span>
           <span>TAHUN PELAJARAN : <strong class="text-slate-900">${escapeHtml(ctx.tahunPelajaran)}</strong></span>
         </div>
       </div>
@@ -522,6 +535,7 @@ export function bindRekapEvents() {
   }
 
   document.getElementById("rekap-filter-class")?.addEventListener("change", (e) => { state.filters.rekapClass = e.target.value; triggerRender(); });
+  document.getElementById("rekap-filter-semester")?.addEventListener("change", (e) => { state.filters.rekapPackageSemester = e.target.value; triggerRender(); });
   document.getElementById("rekap-filter-asm")?.addEventListener("change", (e) => { state.filters.rekapAssessmentId = e.target.value; triggerRender(); });
 
   const buildRows = () => {
@@ -532,7 +546,7 @@ export function bindRekapEvents() {
     const students = state.data.students.filter((s) => s.kelas === kelas);
     return {
       title: `REKAP NILAI ${getJenisLabelForMode(mode).toUpperCase()}`,
-      subtitle: `Asesmen: ${asm?.judul || "-"} | Mapel: ${asm?.mata_pelajaran || "-"} | Kelas: ${kelas} | KKTP: ${kktp}`,
+      subtitle: `Asesmen: ${asm?.judul || "-"} | Mapel: ${asm?.mata_pelajaran || "-"} | Kelas: ${kelas} | Semester: ${formatSemesterDisplayLabel(asm?.semester || state.filters.rekapPackageSemester)} | KKTP: ${kktp}`,
       headers: ["No", "Nama Murid", "L/P", "Nilai", "Status Ketuntasan"],
       rows: students.map((s, idx) => {
         const ses = state.data.exam_sessions.find(
