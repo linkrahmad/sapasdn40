@@ -99,6 +99,7 @@ export const state = {
     asmSearch: "",
     asmMapel: "ALL",
     asmKelas: "ALL",
+    asmSemester: "ALL",
     asmStatus: "ALL",
     asmSort: "newest",
 
@@ -112,6 +113,7 @@ export const state = {
     rekapTab: "kktp",
     rekapClass: "",
     rekapMapel: "ALL",
+    rekapPackageSemester: "ALL",
     rekapSemester: "1 (Ganjil)",
     rekapTahunPelajaran: "2026/2027",
     rekapAssessmentId: "",
