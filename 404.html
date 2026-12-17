@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#081124" />
+  <title>SAPA — Mengalihkan Halaman...</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2026" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=2026" />
+  <link rel="shortcut icon" href="/favicon.ico?v=2026" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026" />
+  <script>
+    (function (l) {
+      var pathname = l.pathname || "/";
+      var href = l.href || "";
+      // Jangan alihkan permintaan file statis atau callback autentikasi/token
+      var isStaticAsset = /\.(js|mjs|css|png|jpg|jpeg|gif|webp|svg|ico|json|sql|woff2?|ttf|eot|map|txt|xml)$/i.test(pathname);
+      var isAuthCallback = /(access_token=|refresh_token=|id_token=|auth\/v1\/callback)/i.test(href);
+      if (isStaticAsset || isAuthCallback) return;
+
+      var pathSegmentsToKeep = 0;
+      l.replace(
+        l.protocol +
+          "//" +
+          l.hostname +
+          (l.port ? ":" + l.port : "") +
+          pathname.split("/").slice(0, 1 + pathSegmentsToKeep).join("/") +
+          "/?/" +
+          pathname.slice(1).split("/").slice(pathSegmentsToKeep).join("/").replace(/&/g, "~and~") +
+          (l.search ? "&" + l.search.slice(1).replace(/&/g, "~and~") : "") +
+          l.hash
+      );
+    })(window.location);
+  </script>
+</head>
+<body style="margin:0;font-family:Inter,system-ui,sans-serif;background:#eff7ff;color:#0a2e73;display:flex;align-items:center;justify-content:center;min-height:100vh;">
+  <div style="text-align:center;padding:24px;">
+    <div style="font-weight:700;font-size:15px;">Membuka halaman SAPA...</div>
+    <noscript>
+      <p style="margin-top:8px;font-size:13px;">Aktifkan JavaScript atau kembali ke <a href="/">Halaman Utama SAPA</a>.</p>
+    </noscript>
+  </div>
+</body>
+</html>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="spBg" cx="35%" cy="28%" r="75%">
+      <stop offset="0%" stop-color="#132242" />
+      <stop offset="55%" stop-color="#0B1221" />
+      <stop offset="100%" stop-color="#060B16" />
+    </radialGradient>
+    <linearGradient id="spRing" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" />
+      <stop offset="50%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="29" fill="url(#spBg)" stroke="url(#spRing)" stroke-width="3.5" />
+  <circle cx="32" cy="32" r="25.5" fill="none" stroke="rgba(147, 197, 253, 0.22)" stroke-width="1" />
+  <text x="32" y="34" dominant-baseline="central" text-anchor="middle" fill="#FFFFFF" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-weight="800" font-size="25" letter-spacing="-0.8">SP</text>
+</svg>
