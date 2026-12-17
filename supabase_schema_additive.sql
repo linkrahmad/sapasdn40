@@ -4,6 +4,8 @@
 -- Tidak menghapus atau merusak tabel, kolom, atau data yang sudah ada.
 -- ============================================================================
 
+BEGIN;
+
 -- 1. Pastikan seluruh tabel dasar tersedia (CREATE TABLE IF NOT EXISTS)
 CREATE TABLE IF NOT EXISTS public.classes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -251,25 +253,81 @@ SELECT
   stimulus_group
 FROM public.questions;
 
--- 4. RPC verify_staff_login (verifikasi login staff di sisi server)
-CREATE OR REPLACE FUNCTION public.verify_staff_login(
+-- 4. RPC verify_staff_login (verifikasi login staff di sisi server tanpa password_plain)
+DROP FUNCTION IF EXISTS public.verify_staff_login(TEXT, TEXT);
+
+CREATE FUNCTION public.verify_staff_login(
   p_identifier TEXT,
   p_password TEXT
 )
-RETURNS SETOF public.profiles
+RETURNS TABLE (
+  id UUID,
+  nama_lengkap TEXT,
+  email TEXT,
+  nip TEXT,
+  role TEXT,
+  jenis_guru TEXT,
+  kelas_ampuhan TEXT,
+  mapel_ampuhan JSONB,
+  status TEXT,
+  avatar_url TEXT,
+  foto_url TEXT,
+  print_identity_json JSONB,
+  tempat_tanggal_lahir TEXT,
+  jenis_kelamin TEXT,
+  pendidikan TEXT,
+  no_hp TEXT,
+  alamat TEXT,
+  deskripsi TEXT,
+  created_at TIMESTAMPTZ
+)
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public
 AS $$
 BEGIN
+  IF TRIM(COALESCE(p_identifier, '')) = '' OR COALESCE(p_password, '') = '' THEN
+    RETURN;
+  END IF;
+
   RETURN QUERY
-  SELECT *
-  FROM public.profiles
-  WHERE (LOWER(TRIM(COALESCE(email, ''))) = LOWER(TRIM(p_identifier))
-     OR TRIM(COALESCE(nip, '')) = TRIM(p_identifier))
-    AND COALESCE(password_plain, '') = p_password
+  SELECT
+    p.id,
+    p.nama_lengkap,
+    p.email,
+    p.nip,
+    p.role,
+    p.jenis_guru,
+    p.kelas_ampuhan,
+    p.mapel_ampuhan,
+    p.status,
+    p.avatar_url,
+    p.foto_url,
+    p.print_identity_json,
+    p.tempat_tanggal_lahir,
+    p.jenis_kelamin,
+    p.pendidikan,
+    p.no_hp,
+    p.alamat,
+    p.deskripsi,
+    p.created_at
+  FROM public.profiles AS p
+  WHERE (LOWER(TRIM(COALESCE(p.email, ''))) = LOWER(TRIM(p_identifier))
+     OR TRIM(COALESCE(p.nip, '')) = TRIM(p_identifier))
+    AND COALESCE(p.password_plain, '') <> ''
+    AND COALESCE(p.password_plain, '') = p_password
+    AND COALESCE(p.status, 'Aktif') <> 'Nonaktif'
   LIMIT 1;
 END;
 $$;
+
+GRANT EXECUTE ON FUNCTION public.verify_staff_login(TEXT, TEXT) TO anon, authenticated;
+
+-- Pastikan akun admin utama memiliki role = 'admin'
+UPDATE public.profiles
+SET role = 'admin'
+WHERE LOWER(TRIM(COALESCE(email, ''))) = 'sd40bna@gmail.com'
+  AND LOWER(TRIM(COALESCE(role, ''))) <> 'admin';
 
 -- 5. RLS Policies untuk seluruh tabel (mendukung arsitektur Hybrid Login anon + authenticated)
 DO $$
@@ -328,3 +386,5 @@ END $$;
 
 -- 7. Reload PostgREST schema cache agar kolom baru langsung terbaca API
 NOTIFY pgrst, 'reload schema';
+
+COMMIT;

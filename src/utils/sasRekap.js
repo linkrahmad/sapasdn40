@@ -1,8 +1,9 @@
+import { storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state } from "../state/store.js";
 import { formatScoreNumber, matchesSemesterFilter } from "./formatters.js";
 
-const STORAGE_KEY_CLASS_KKTP = "sapa_class_kktp_settings_v1";
+const STORAGE_KEY_CLASS_KKTP = storageKey("class_kktp_settings_v1");
 
 export function getDefaultClassKktpConfig(kktp = 70) {
   const k = Math.max(1, Math.min(95, Math.round(Number(kktp) || 70)));

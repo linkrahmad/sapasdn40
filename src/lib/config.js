@@ -4,6 +4,17 @@ export const IS_PREVIEW = false;
 export const SUPABASE_URL = "https://cqdotwuztsidmpubtyik.supabase.co";
 export const SUPABASE_ANON_KEY = "sb_publishable_T5hn_QtLKylgEOgW-8P43w_HAG30E16";
 
+export const STORAGE_PREFIX = "sapa_sdn40_";
+export const CHANNEL_PREFIX = "sapa-sdn40-";
+
+export function storageKey(suffix) {
+  return `${STORAGE_PREFIX}${String(suffix || "")}`;
+}
+
+export function channelName(suffix) {
+  return `${CHANNEL_PREFIX}${String(suffix || "")}`;
+}
+
 export const DEFAULT_SCHOOL_IDENTITY = {
   govLine1: "PEMERINTAH KOTA BANDA ACEH",
   govLine2: "DINAS PENDIDIKAN DAN KEBUDAYAAN",

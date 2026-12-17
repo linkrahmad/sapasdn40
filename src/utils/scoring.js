@@ -113,15 +113,15 @@ export function evaluateQuestionScore(q, rawUserAnswer) {
     return { earned: ok ? maxPoin : 0, max: maxPoin, isCorrect: ok };
   }
 
-  // 4. ISIAN SINGKAT & URAIAN (case-insensitive, toleran spasi ganda, mendukung alternatif kunci | ; ,)
+  // 4. ISIAN SINGKAT & URAIAN (case-insensitive, toleran spasi ganda, mendukung alternatif kunci | ; tanpa memotong koma desimal)
   if (tipe === "ISIAN" || tipe === "URAIAN") {
     const u = normalizeTextAnswer(rawUserAnswer);
     const alternatives = String(q.kunci_jawaban || "")
-      .split(/[|;,]/)
+      .split(/[|;]/)
       .map((s) => normalizeTextAnswer(s))
       .filter(Boolean);
     if (alternatives.length === 0) {
-      return { earned: u ? maxPoin : 0, max: maxPoin, isCorrect: Boolean(u) };
+      return { earned: 0, max: maxPoin, isCorrect: false };
     }
     const ok = Boolean(u && alternatives.includes(u));
     return { earned: ok ? maxPoin : 0, max: maxPoin, isCorrect: ok };

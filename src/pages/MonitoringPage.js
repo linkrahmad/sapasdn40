@@ -1,4 +1,4 @@
-import { FORCE_LOGOUT_PREFIX } from "../lib/config.js";
+import { FORCE_LOGOUT_PREFIX, channelName } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, showToast } from "../utils/formatters.js";
@@ -239,7 +239,7 @@ export function renderMonitoringModals() {
 async function broadcastStudentControl(supabaseClient, studentId, action, extra = {}) {
   if (!supabaseClient || typeof supabaseClient.channel !== "function" || !studentId) return;
   try {
-    const ch = supabaseClient.channel("sapa-student-control");
+    const ch = supabaseClient.channel(channelName("student-control"));
     ch.subscribe(async (status) => {
       if (status === "SUBSCRIBED") {
         try {

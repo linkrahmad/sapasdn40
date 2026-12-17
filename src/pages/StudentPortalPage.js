@@ -1,4 +1,4 @@
-import { MAX_EXAM_VIOLATIONS } from "../lib/config.js";
+import { MAX_EXAM_VIOLATIONS, storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import {
@@ -51,20 +51,20 @@ function syncLatestExamRefs(studentId, assessmentId, answersObj, doubtfulObj) {
 }
 
 function getExamStartStorageKey(studentId, assessmentId) {
-  return `sapa_exam_start_${studentId}_${assessmentId}`;
+  return storageKey(`exam_start_${studentId}_${assessmentId}`);
 }
 
 function getExamAnswersStorageKey(studentId, assessmentId) {
-  return `sapa_exam_ans_${studentId}_${assessmentId}`;
+  return storageKey(`exam_ans_${studentId}_${assessmentId}`);
 }
 
 function getExamDoubtfulStorageKey(studentId, assessmentId) {
-  return `sapa_exam_doubt_${studentId}_${assessmentId}`;
+  return storageKey(`exam_doubt_${studentId}_${assessmentId}`);
 }
 
 function getExamOrderStorageKey(studentId, assessmentId, studentToken = "") {
   const stuKey = String(studentId || studentToken || "anon").trim();
-  return `sapa_exam_order_${assessmentId}_${stuKey}`;
+  return storageKey(`exam_order_${assessmentId}_${stuKey}`);
 }
 
 function loadExamDoubtfulLocally(studentId, assessmentId) {
@@ -275,7 +275,7 @@ function clearExamStartStorage(studentId, assessmentId, studentToken = "") {
     localStorage.removeItem(getExamAnswersStorageKey(studentId, assessmentId));
     localStorage.removeItem(getExamDoubtfulStorageKey(studentId, assessmentId));
     localStorage.removeItem(getExamOrderStorageKey(studentId, assessmentId, studentToken));
-    localStorage.removeItem(`sapa_exam_order_${studentId}_${assessmentId}`);
+    localStorage.removeItem(storageKey(`exam_order_${studentId}_${assessmentId}`));
   } catch (_) {}
 }
 
@@ -1533,7 +1533,7 @@ export function bindStudentPortalEvents() {
     btn.addEventListener("click", () => {
       const nextTheme = btn.getAttribute("data-set-theme") === "dark" ? "dark" : "light";
       state.theme = nextTheme;
-      localStorage.setItem("sapa_theme_v1", nextTheme);
+      localStorage.setItem(storageKey("theme_v1"), nextTheme);
       document.body.classList.toggle("sapa-dark", nextTheme === "dark");
       triggerRender();
     });

@@ -1,11 +1,11 @@
-import { JENIS_GURU_OPTIONS, SUBJECT_OPTIONS, SESSION_TIMEOUT_SECONDS, FORCE_LOGOUT_PREFIX } from "../lib/config.js";
+import { JENIS_GURU_OPTIONS, SUBJECT_OPTIONS, SESSION_TIMEOUT_SECONDS, FORCE_LOGOUT_PREFIX, storageKey } from "../lib/config.js";
 import { state } from "../state/store.js";
 
 export function isAdminUser(profile) {
   if (!profile) return false;
-  const role = String(profile.role || "").toLowerCase();
-  const email = String(profile.email || "").toLowerCase();
-  return role === "admin" || role === "administrator" || email === "sd40bna@gmail.com";
+  const role = String(profile.role || "").trim().toLowerCase();
+  const jenis = String(profile.jenis_guru || "").trim().toLowerCase();
+  return role === "admin" || role === "administrator" || role === "superadmin" || jenis.includes("admin");
 }
 
 export function getInactiveIdSet(storageKey) {
@@ -31,19 +31,19 @@ export function setLocalEntityActive(storageKey, id, isActive) {
 export function isClassActive(cls) {
   if (!cls) return false;
   if (cls.is_active === false || String(cls.status || "Aktif") === "Nonaktif") return false;
-  return !getInactiveIdSet("sapa_inactive_classes_v1").has(String(cls.id));
+  return !getInactiveIdSet(storageKey("inactive_classes_v1")).has(String(cls.id));
 }
 
 export function isSubjectActive(sub) {
   if (!sub) return false;
   if (sub.is_active === false || String(sub.status || "Aktif") === "Nonaktif") return false;
-  return !getInactiveIdSet("sapa_inactive_subjects_v1").has(String(sub.id));
+  return !getInactiveIdSet(storageKey("inactive_subjects_v1")).has(String(sub.id));
 }
 
 export function isStudentActive(stu) {
   if (!stu) return false;
   if (stu.is_active === false || String(stu.status || "Aktif") === "Nonaktif") return false;
-  return !getInactiveIdSet("sapa_inactive_students_v1").has(String(stu.id));
+  return !getInactiveIdSet(storageKey("inactive_students_v1")).has(String(stu.id));
 }
 
 export function getAllowedClasses() {
@@ -113,7 +113,7 @@ export function getAllowedSubjects() {
   }
   const strippedRole = jg.replace(/^GURU\s+/, "").trim();
   const matchedDynamic = masterList.filter(
-    (m) => m !== "LAINNYA (ISI MANUAL)" && (m === strippedRole || m.includes(strippedRole) || strippedRole.includes(m))
+    (m) => m !== "LAINNYA (ISI MANUAL)" && m === strippedRole
   );
   if (matchedDynamic.length > 0) {
     return Array.from(new Set([...matchedDynamic, "LAINNYA (ISI MANUAL)"]));

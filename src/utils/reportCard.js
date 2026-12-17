@@ -1,4 +1,4 @@
-import { normalizeJenisSumatif } from "../lib/config.js";
+import { normalizeJenisSumatif, storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state } from "../state/store.js";
 import { formatScoreNumber, matchesSemesterFilter } from "./formatters.js";
@@ -74,7 +74,7 @@ export async function saveStudentManualScore({ studentId, kelas, mapel, semester
   }
 
   try {
-    localStorage.setItem("sapa_manual_scores_v1", JSON.stringify(state.data.student_manual_scores));
+    localStorage.setItem(storageKey("manual_scores_v1"), JSON.stringify(state.data.student_manual_scores));
   } catch (_) {}
 
   const supabaseClient = getSupabaseClient();

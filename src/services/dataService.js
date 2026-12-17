@@ -1,8 +1,12 @@
-import { SUBJECT_OPTIONS, DEFAULT_SCHOOL_IDENTITY } from "../lib/config.js";
+import { SUBJECT_OPTIONS, DEFAULT_SCHOOL_IDENTITY, storageKey, channelName } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import { showToast } from "../utils/formatters.js";
+import { isAssessmentForClass } from "../utils/permissions.js";
 import { updateLiveStatusDOM } from "../layouts/StaffShell.js";
+
+const STAFF_PROFILE_COLUMNS =
+  "id,nama_lengkap,email,nip,role,jenis_guru,kelas_ampuhan,mapel_ampuhan,status,avatar_url,foto_url,print_identity_json,tempat_tanggal_lahir,jenis_kelamin,pendidikan,no_hp,alamat,deskripsi,created_at";
 
 let autoSyncChannel = null;
 let autoSyncIntervalId = null;
@@ -67,7 +71,7 @@ export function startAutoSync() {
         "student_manual_scores",
         "school_settings"
       ];
-      let ch = supabaseClient.channel("sapa-db-autosync");
+      let ch = supabaseClient.channel(channelName("db-autosync"));
       tables.forEach((table) => {
         ch = ch.on("postgres_changes", { event: "*", schema: "public", table }, () => {
           scheduleBackgroundAutoSync(650);
@@ -136,21 +140,21 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
   const isStudent = state.session?.role === "student";
 
   try {
-    const questionsQuery = isStudent
-      ? supabaseClient.from("questions_student").select("*").order("urutan", { ascending: true })
-      : supabaseClient.from("questions").select("*").order("urutan", { ascending: true });
-
-    const [clsRes, subRes, stuRes, profRes, asmRes, qRes, sesRes, attRes] = await Promise.all([
+    const [clsRes, subRes, stuRes, profRes, asmRes, sesRes, attRes] = await Promise.all([
       supabaseClient.from("classes").select("*").order("nama_kelas", { ascending: true }),
       supabaseClient.from("subjects").select("*").order("nama_mapel", { ascending: true }),
       isStudent
-        ? supabaseClient.from("students").select("id,nama_lengkap,kelas,jenis_kelamin,foto_url,is_blocked,active_session_id,active_device_info,last_active_at").eq("id", state.session.student.id)
+        ? supabaseClient
+            .from("students")
+            .select("id,nama_lengkap,kelas,jenis_kelamin,foto_url,is_blocked,active_session_id,active_device_info,last_active_at")
+            .eq("id", state.session.student.id)
         : supabaseClient.from("students").select("*").order("nama_lengkap", { ascending: true }),
       isStudent
         ? Promise.resolve({ data: [], error: null })
-        : supabaseClient.from("profiles").select("*").order("nama_lengkap", { ascending: true }),
-      supabaseClient.from("assessments").select("*").order("created_at", { ascending: false }),
-      questionsQuery,
+        : supabaseClient.from("profiles").select(STAFF_PROFILE_COLUMNS).order("nama_lengkap", { ascending: true }),
+      isStudent
+        ? supabaseClient.from("assessments").select("*").eq("is_active", true).order("created_at", { ascending: false })
+        : supabaseClient.from("assessments").select("*").order("created_at", { ascending: false }),
       isStudent
         ? supabaseClient.from("exam_sessions").select("*").eq("student_id", state.session.student.id)
         : supabaseClient.from("exam_sessions").select("*"),
@@ -165,7 +169,7 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
       state.data.subjects = subRes.data;
     } else {
       try {
-        const cachedSub = localStorage.getItem("sapa_subjects_fallback_v1");
+        const cachedSub = localStorage.getItem(storageKey("subjects_fallback_v1"));
         if (cachedSub) {
           state.data.subjects = JSON.parse(cachedSub);
         } else if (state.data.subjects.length === 0) {
@@ -187,18 +191,48 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
       }
     }
     if (!isStudent && Array.isArray(profRes.data)) state.data.profiles = profRes.data;
-    if (Array.isArray(asmRes.data)) state.data.assessments = asmRes.data;
 
-    // Penanganan questions (fallback jika view questions_student belum dibuat di Supabase)
-    if (!qRes.error && Array.isArray(qRes.data)) {
-      state.data.questions = qRes.data;
-    } else if (isStudent && qRes.error) {
-      const fallbackQ = await supabaseClient
-        .from("questions")
-        .select("id,assessment_id,urutan,tipe,stimulus_bacaan,stimulus_img_url,pertanyaan,opsi_a,opsi_b,opsi_c,opsi_d,opsi_img_a,opsi_img_b,opsi_img_c,opsi_img_d,opsi_json,poin,gambar_url,stimulus_group")
-        .order("urutan", { ascending: true });
-      if (Array.isArray(fallbackQ.data)) {
-        state.data.questions = fallbackQ.data;
+    let allowedAsmIds = [];
+    if (Array.isArray(asmRes.data)) {
+      if (isStudent) {
+        const stuKelas = state.session?.student?.kelas || "";
+        const studentAsms = asmRes.data.filter(
+          (a) => Boolean(a.is_active) && isAssessmentForClass(a, stuKelas)
+        );
+        state.data.assessments = studentAsms;
+        allowedAsmIds = studentAsms.map((a) => a.id).filter(Boolean);
+      } else {
+        state.data.assessments = asmRes.data;
+      }
+    }
+
+    // Muat soal sesuai peran: murid hanya memuat soal milik paket aktif/terjadwal di kelasnya
+    if (isStudent) {
+      if (allowedAsmIds.length === 0) {
+        state.data.questions = [];
+      } else {
+        const qRes = await supabaseClient
+          .from("questions_student")
+          .select("*")
+          .in("assessment_id", allowedAsmIds)
+          .order("urutan", { ascending: true });
+        if (!qRes.error && Array.isArray(qRes.data)) {
+          state.data.questions = qRes.data;
+        } else if (qRes.error) {
+          const fallbackQ = await supabaseClient
+            .from("questions")
+            .select("id,assessment_id,urutan,tipe,stimulus_bacaan,stimulus_img_url,pertanyaan,opsi_a,opsi_b,opsi_c,opsi_d,opsi_img_a,opsi_img_b,opsi_img_c,opsi_img_d,opsi_json,poin,gambar_url,stimulus_group")
+            .in("assessment_id", allowedAsmIds)
+            .order("urutan", { ascending: true });
+          if (Array.isArray(fallbackQ.data)) {
+            state.data.questions = fallbackQ.data;
+          }
+        }
+      }
+    } else {
+      const qRes = await supabaseClient.from("questions").select("*").order("urutan", { ascending: true });
+      if (!qRes.error && Array.isArray(qRes.data)) {
+        state.data.questions = qRes.data;
       }
     }
 
@@ -222,12 +256,12 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
         if (!msRes.error && Array.isArray(msRes.data)) {
           state.data.student_manual_scores = msRes.data;
         } else {
-          const rawMs = localStorage.getItem("sapa_manual_scores_v1");
+          const rawMs = localStorage.getItem(storageKey("manual_scores_v1"));
           if (rawMs) state.data.student_manual_scores = JSON.parse(rawMs) || [];
         }
       } catch (_) {
         try {
-          const rawMs = localStorage.getItem("sapa_manual_scores_v1");
+          const rawMs = localStorage.getItem(storageKey("manual_scores_v1"));
           if (rawMs) state.data.student_manual_scores = JSON.parse(rawMs) || [];
         } catch (_) {}
       }
@@ -251,10 +285,10 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
           nipKepsek: d.nip_kepsek ?? state.settings.school.nipKepsek ?? ""
         };
         state.settings.maxImageSizeMB = state.settings.school.maxImageSizeMB;
-        localStorage.setItem("sapa_principal_settings_v1", JSON.stringify(state.settings.school));
+        localStorage.setItem(storageKey("principal_settings_v1"), JSON.stringify(state.settings.school));
         if (d.kktp_per_kelas_json && typeof d.kktp_per_kelas_json === "object") {
-          state.settings.classKktp = { ...d.kktp_per_kelas_json, ...(state.settings.classKktp || {}) };
-          localStorage.setItem("sapa_class_kktp_settings_v1", JSON.stringify(state.settings.classKktp));
+          state.settings.classKktp = { ...(state.settings.classKktp || {}), ...d.kktp_per_kelas_json };
+          localStorage.setItem(storageKey("class_kktp_settings_v1"), JSON.stringify(state.settings.classKktp));
         }
       }
     } catch (_) {}

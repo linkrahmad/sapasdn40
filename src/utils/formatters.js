@@ -1,3 +1,5 @@
+import { storageKey } from "../lib/config.js";
+
 export function escapeHtml(val) {
   if (val === null || val === undefined) return "";
   return String(val)
@@ -126,7 +128,7 @@ export function getProfileInitials(fullName) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-const TEACHER_BIODATA_KEY = "sapa_teacher_biodata_v1";
+const TEACHER_BIODATA_KEY = storageKey("teacher_biodata_v1");
 
 export function loadAllTeacherExtraProfiles() {
   try {
@@ -164,7 +166,7 @@ export function saveTeacherExtraProfile(profileKeyList, extraData) {
   } catch {}
 }
 
-const ASSESSMENT_SCHEDULE_KEY = "sapa_assessment_schedules_v1";
+const ASSESSMENT_SCHEDULE_KEY = storageKey("assessment_schedules_v1");
 
 export function loadLocalAssessmentSchedules() {
   try {

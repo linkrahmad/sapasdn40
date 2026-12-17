@@ -1,3 +1,4 @@
+import { storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, showToast } from "../utils/formatters.js";
@@ -220,7 +221,7 @@ export function bindSubjectsEvents() {
         state.data.subjects.push({ id: "local_sub_" + Date.now(), nama_mapel: namaMapel, kode_mapel: autoKode });
       }
       try {
-        localStorage.setItem("sapa_subjects_fallback_v1", JSON.stringify(state.data.subjects));
+        localStorage.setItem(storageKey("subjects_fallback_v1"), JSON.stringify(state.data.subjects));
       } catch (_) {}
       state.modals.subjectModal.open = false;
       triggerRender();
@@ -249,7 +250,7 @@ export function bindSubjectsEvents() {
     } else {
       state.data.subjects = state.data.subjects.filter((s) => String(s.id) !== String(obj.id));
       try {
-        localStorage.setItem("sapa_subjects_fallback_v1", JSON.stringify(state.data.subjects));
+        localStorage.setItem(storageKey("subjects_fallback_v1"), JSON.stringify(state.data.subjects));
       } catch (_) {}
       state.modals.deleteSubjectModal.open = false;
       triggerRender();

@@ -1,4 +1,4 @@
-import { DEFAULT_SCHOOL_IDENTITY } from "../lib/config.js";
+import { DEFAULT_SCHOOL_IDENTITY, storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state } from "../state/store.js";
 import { fetchAllData } from "./dataService.js";
@@ -6,7 +6,7 @@ import { loadAllTeacherExtraProfiles } from "../utils/formatters.js";
 
 export const BACKUP_FORMAT_VERSION = "SAPA_BACKUP_V1";
 export const BACKUP_APP_VERSION = "2026.12";
-const BACKUP_LOGS_STORAGE_KEY = "sapa_backup_logs_v1";
+const BACKUP_LOGS_STORAGE_KEY = storageKey("backup_logs_v1");
 
 export const BACKUP_MODULES = [
   {
@@ -482,7 +482,7 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
       warnings.push(...res.warnings);
       try {
         localStorage.setItem(
-          "sapa_principal_settings_v1",
+          storageKey("principal_settings_v1"),
           JSON.stringify({
             govLine1: ss.gov_line1 || DEFAULT_SCHOOL_IDENTITY.govLine1,
             govLine2: ss.gov_line2 || DEFAULT_SCHOOL_IDENTITY.govLine2,
@@ -501,19 +501,19 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
         const mergedKktp = mode === "merge"
           ? { ...(state.settings?.classKktp || {}), ...mods.settings.class_kktp }
           : mods.settings.class_kktp;
-        localStorage.setItem("sapa_class_kktp_settings_v1", JSON.stringify(mergedKktp));
+        localStorage.setItem(storageKey("class_kktp_settings_v1"), JSON.stringify(mergedKktp));
         state.settings.classKktp = mergedKktp;
       } catch (_) {}
     }
     if (mods.settings.report_weights) {
       try {
-        localStorage.setItem("sapa_report_weights_v1", JSON.stringify(mods.settings.report_weights));
+        localStorage.setItem(storageKey("report_weights_v1"), JSON.stringify(mods.settings.report_weights));
         state.settings.reportWeights = mods.settings.report_weights;
       } catch (_) {}
     }
     if (mods.settings.print_identity) {
       try {
-        localStorage.setItem("sapa_print_identity_v1", JSON.stringify(mods.settings.print_identity));
+        localStorage.setItem(storageKey("print_identity_v1"), JSON.stringify(mods.settings.print_identity));
       } catch (_) {}
     }
     restoredCounts.settings = 1;
@@ -544,7 +544,7 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
         const mergedBio = mode === "merge"
           ? { ...existingBio, ...mods.teachers.teacher_biodata_local }
           : mods.teachers.teacher_biodata_local;
-        localStorage.setItem("sapa_teacher_biodata_v1", JSON.stringify(mergedBio));
+        localStorage.setItem(storageKey("teacher_biodata_v1"), JSON.stringify(mergedBio));
       } catch (_) {}
     }
     restoredCounts.teachers = resProf.count + resAdm.count;
@@ -578,7 +578,7 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
     const resManual = await upsertRowsWithFallback(supabaseClient, "student_manual_scores", mods.results.student_manual_scores || []);
     warnings.push(...resSes.warnings, ...resManual.warnings);
     try {
-      localStorage.setItem("sapa_manual_scores_v1", JSON.stringify(mods.results.student_manual_scores || []));
+      localStorage.setItem(storageKey("manual_scores_v1"), JSON.stringify(mods.results.student_manual_scores || []));
     } catch (_) {}
     restoredCounts.results = resSes.count + resManual.count;
   }

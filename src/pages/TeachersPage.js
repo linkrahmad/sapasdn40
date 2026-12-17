@@ -1,3 +1,4 @@
+import { storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, showToast, getProfileInitials, getTeacherExtraProfile, saveTeacherExtraProfile } from "../utils/formatters.js";
@@ -634,7 +635,7 @@ export function bindTeachersEvents() {
         bio: extraData.bio
       };
       try {
-        localStorage.setItem("sapa_staff_session_v1", JSON.stringify(state.session.profile));
+        localStorage.setItem(storageKey("staff_session_v1"), JSON.stringify(state.session.profile));
       } catch {}
       startStaffPresence(state.session.profile);
     }

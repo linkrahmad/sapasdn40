@@ -1,3 +1,4 @@
+import { storageKey } from "../lib/config.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, formatScoreNumber, showToast } from "../utils/formatters.js";
 import { isAdminUser, getAllowedClasses, getAllowedSubjects, getSubjectShortLabel } from "../utils/permissions.js";
@@ -272,7 +273,7 @@ export function bindStudentReportEvents() {
     }
     state.settings.reportWeights = { rapor: wr, guru: wg };
     try {
-      localStorage.setItem("sapa_report_weights_v1", JSON.stringify(state.settings.reportWeights));
+      localStorage.setItem(storageKey("report_weights_v1"), JSON.stringify(state.settings.reportWeights));
     } catch (_) {}
     showToast(`Bobot Nilai Akhir disimpan (${wr}% Rapor + ${wg}% Guru).`, "success");
     triggerRender();

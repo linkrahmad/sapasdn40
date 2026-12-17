@@ -1,3 +1,4 @@
+import { storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, showToast } from "../utils/formatters.js";
@@ -82,7 +83,7 @@ export function bindSchoolSettingsEvents() {
 
     state.settings.school = { ...state.settings.school, ...updated };
     state.settings.maxImageSizeMB = updated.maxImageSizeMB;
-    localStorage.setItem("sapa_principal_settings_v1", JSON.stringify(state.settings.school));
+    localStorage.setItem(storageKey("principal_settings_v1"), JSON.stringify(state.settings.school));
 
     const supabaseClient = getSupabaseClient();
     if (supabaseClient) {

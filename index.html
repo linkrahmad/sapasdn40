@@ -26,8 +26,8 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026" />
   <link rel="alternate icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='29' fill='%23081124' stroke='%232563EB' stroke-width='3.5'/%3E%3Ctext x='32' y='34' dominant-baseline='central' text-anchor='middle' fill='%23FFFFFF' font-family='Inter,Arial,sans-serif' font-weight='800' font-size='25'%3ESP%3C/text%3E%3C/svg%3E" />
 
-  <!-- PWA Manifest Data URI -->
-  <link rel="manifest" href='data:application/manifest+json,{"name":"SAPA — Sistem Administrasi Pembelajaran & Asesmen","short_name":"SAPA","start_url":"/","display":"standalone","background_color":"#dceeff","theme_color":"#081124","icons":[{"src":"/apple-touch-icon.png?v=2026","sizes":"180x180","type":"image/png"},{"src":"/favicon.svg?v=2026","sizes":"any","type":"image/svg+xml"}]}' />
+  <!-- PWA Web App Manifest -->
+  <link rel="manifest" href="/manifest.webmanifest?v=2026" />
 
   <!-- Pemulih Clean URL dari redirect 404.html GitHub Pages (wajib sebelum script aplikasi) -->
   <script>
@@ -256,7 +256,7 @@
 <body class="sapa-fullpage-active bg-slate-100 text-slate-900 antialiased">
   <script>
     try {
-      if (localStorage.getItem("sapa_theme_v1") === "dark") {
+      if (localStorage.getItem("sapa_sdn40_theme_v1") === "dark" || localStorage.getItem("sapa_theme_v1") === "dark") {
         document.body.classList.add("sapa-dark");
       }
     } catch (_) {}

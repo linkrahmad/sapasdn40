@@ -1,3 +1,4 @@
+import { storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state } from "../state/store.js";
 import { getTodayIso, formatIndonesianFullDate } from "../utils/formatters.js";
@@ -27,7 +28,7 @@ export function loadUserPrintIdentityFromStorageOrProfile(prof) {
     if (prof.print_identity_json && typeof prof.print_identity_json === "object") {
       return { ...defaults, ...prof.print_identity_json };
     }
-    const raw = localStorage.getItem(`sapa_print_identity_${prof.id || prof.email}`);
+    const raw = localStorage.getItem(storageKey(`print_identity_${prof.id || prof.email}`));
     if (raw) return { ...defaults, ...JSON.parse(raw) };
   } catch (_) {}
   return defaults;
@@ -38,7 +39,7 @@ export async function saveUserPrintIdentity(payload) {
   if (!prof) return;
   const merged = { ...getDefaultPrintIdentityForProfile(prof), ...payload };
   state.settings.printIdentity = merged;
-  localStorage.setItem(`sapa_print_identity_${prof.id || prof.email}`, JSON.stringify(merged));
+  localStorage.setItem(storageKey(`print_identity_${prof.id || prof.email}`), JSON.stringify(merged));
   const supabaseClient = getSupabaseClient();
   if (supabaseClient && prof.id) {
     try {
@@ -52,7 +53,7 @@ export async function resetUserPrintIdentityToDefault() {
   if (!prof) return;
   const def = getDefaultPrintIdentityForProfile(prof);
   state.settings.printIdentity = def;
-  localStorage.removeItem(`sapa_print_identity_${prof.id || prof.email}`);
+  localStorage.removeItem(storageKey(`print_identity_${prof.id || prof.email}`));
   const supabaseClient = getSupabaseClient();
   if (supabaseClient && prof.id) {
     try {

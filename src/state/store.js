@@ -1,20 +1,20 @@
-import { DEFAULT_SCHOOL_IDENTITY, MAX_EXAM_VIOLATIONS } from "../lib/config.js";
+import { DEFAULT_SCHOOL_IDENTITY, MAX_EXAM_VIOLATIONS, storageKey } from "../lib/config.js";
 
 let savedSchool = { ...DEFAULT_SCHOOL_IDENTITY };
 try {
-  const rawP = localStorage.getItem("sapa_principal_settings_v1");
+  const rawP = localStorage.getItem(storageKey("principal_settings_v1"));
   if (rawP) savedSchool = { ...savedSchool, ...JSON.parse(rawP) };
 } catch (_) {}
 
 let savedClassKktp = {};
 try {
-  const rawK = localStorage.getItem("sapa_class_kktp_settings_v1");
+  const rawK = localStorage.getItem(storageKey("class_kktp_settings_v1"));
   if (rawK) savedClassKktp = JSON.parse(rawK) || {};
 } catch (_) {}
 
 let savedReportWeights = { rapor: 50, guru: 50 };
 try {
-  const rawW = localStorage.getItem("sapa_report_weights_v1");
+  const rawW = localStorage.getItem(storageKey("report_weights_v1"));
   if (rawW) {
     const pw = JSON.parse(rawW);
     if (pw && Number(pw.rapor) + Number(pw.guru) === 100) savedReportWeights = pw;
@@ -51,8 +51,8 @@ export const state = {
   },
   mobileSidebarOpen: false,
   mobileMoreOpen: false,
-  sidebarCollapsed: localStorage.getItem("sapa_sidebar_collapsed_v1") === "true",
-  theme: localStorage.getItem("sapa_theme_v1") === "dark" ? "dark" : "light",
+  sidebarCollapsed: localStorage.getItem(storageKey("sidebar_collapsed_v1")) === "true",
+  theme: localStorage.getItem(storageKey("theme_v1")) === "dark" ? "dark" : "light",
   savingPrintIdentity: false,
   savingAttendance: false,
   savingSchoolSettings: false,

@@ -1,23 +1,29 @@
-import { FORCE_LOGOUT_PREFIX } from "../lib/config.js";
+import { FORCE_LOGOUT_PREFIX, storageKey, channelName } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import { showToast, getTeacherExtraProfile } from "../utils/formatters.js";
 import { fetchAllData, startAutoSync, stopAutoSync } from "./dataService.js";
 import { loadUserPrintIdentityFromStorageOrProfile } from "./printIdentityService.js";
-import { isStudentActive } from "../utils/permissions.js";
+import { isAdminUser, isStudentActive } from "../utils/permissions.js";
 import { applyInitialRouteFromLocation, syncBrowserUrl, MENU_ROUTE_PATHS } from "../router/navigation.js";
 
 let heartbeatIntervalId = null;
 let staffPresenceChannel = null;
 let studentControlChannel = null;
 
-function isStaffAdmin(profile) {
-  const roleVal = String(profile?.role || "").toLowerCase();
-  const jenisVal = String(profile?.jenis_guru || "").toLowerCase();
-  return roleVal === "admin" || roleVal === "superadmin" || jenisVal.includes("admin");
+function sanitizeProfile(profile) {
+  if (!profile || typeof profile !== "object") return profile;
+  const { password_plain, ...safeProfile } = profile;
+  return safeProfile;
 }
 
-const ONLINE_HISTORY_KEY = "sapa_online_history_v1";
+function isStaffAdmin(profile) {
+  return isAdminUser(profile);
+}
+
+const ONLINE_HISTORY_KEY = storageKey("online_history_v1");
+const SAFE_STAFF_PROFILE_COLUMNS =
+  "id,nama_lengkap,email,nip,role,jenis_guru,kelas_ampuhan,mapel_ampuhan,status,avatar_url,foto_url,print_identity_json,tempat_tanggal_lahir,jenis_kelamin,pendidikan,no_hp,alamat,deskripsi,created_at";
 
 export function getOnlineHistoryMap() {
   try {
@@ -49,6 +55,10 @@ function recordOnlineHistory(entries) {
 }
 
 export async function sendAdminAccountControl(targetId, action) {
+  if (!isAdminUser(state.session?.profile)) {
+    showToast("Akses ditolak: hanya Administrator Sekolah yang diizinkan.", "error");
+    return false;
+  }
   const supabaseClient = getSupabaseClient();
   const idStr = String(targetId || "");
   if (!idStr || !supabaseClient) return false;
@@ -120,7 +130,7 @@ export function startStaffPresence(profile) {
   recordOnlineHistory([{ id: userKey, nama_lengkap: profile.nama_lengkap || "Pengguna", roleDisplay, onlineAt: new Date().toISOString() }]);
 
   try {
-    const channel = supabaseClient.channel("sapa-staff-presence", {
+    const channel = supabaseClient.channel(channelName("staff-presence"), {
       config: { presence: { key: userKey } }
     });
 
@@ -198,72 +208,57 @@ export async function handleStaffLogin(identifierInput, passwordInput) {
 
     let matched = null;
 
-    // 1. Prioritas: Coba RPC verify_staff_login jika tersedia di server
-    try {
-      const rpcRes = await supabaseClient.rpc("verify_staff_login", {
-        p_identifier: idClean,
-        p_password: pwClean
+    const rpcRes = await supabaseClient.rpc("verify_staff_login", {
+      p_identifier: idClean,
+      p_password: pwClean
+    });
+    if (rpcRes.error) {
+      throw rpcRes.error;
+    }
+    if (rpcRes.data) {
+      const row = Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data;
+      if (row && row.id) {
+        matched = row;
+      }
+    }
+
+    if (!matched && idClean.includes("@") && supabaseClient.auth && typeof supabaseClient.auth.signInWithPassword === "function") {
+      const { error: authErr } = await supabaseClient.auth.signInWithPassword({
+        email: idClean,
+        password: pwClean
       });
-      if (!rpcRes.error && rpcRes.data) {
-        const row = Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data;
-        if (row && row.id) {
-          matched = row;
+      if (!authErr) {
+        const safeEmailPattern = idClean.replace(/[\\%_]/g, "\\$&");
+        const { data: profRows, error: profErr } = await supabaseClient
+          .from("profiles")
+          .select(SAFE_STAFF_PROFILE_COLUMNS)
+          .ilike("email", safeEmailPattern)
+          .limit(1);
+        if (!profErr && Array.isArray(profRows) && profRows[0]?.id) {
+          matched = profRows[0];
+        } else {
+          try {
+            await supabaseClient.auth.signOut();
+          } catch (_) {}
         }
       }
-    } catch (_) {}
+    }
 
-    // 2. Fallback sesuai referensi index.html: query profiles + pencocokan password_plain / Supabase Auth
     if (!matched) {
-      const { data: profiles, error } = await supabaseClient.from("profiles").select("*");
-      if (error) throw error;
-
-      const candidate = (profiles || []).find((p) => {
-        const em = String(p.email || "").trim().toLowerCase();
-        const nip = String(p.nip || "").trim();
-        return em === idClean.toLowerCase() || (nip && nip === idClean);
-      });
-
-      if (!candidate) {
-        state._authAlertModal = {
-          open: true,
-          title: "Akun Tidak Ditemukan",
-          message: "Email atau NIP yang Anda masukkan tidak terdaftar di sistem SAPA."
-        };
-        return;
-      }
-
-      if (String(candidate.status || "Aktif") === "Nonaktif") {
-        state._authAlertModal = {
-          open: true,
-          title: "Akun Dinonaktifkan",
-          message: "Akun Anda saat ini berstatus Nonaktif. Silakan hubungi Administrator sekolah."
-        };
-        return;
-      }
-
-      let authSuccess = false;
-      if (candidate.password_plain && String(candidate.password_plain) === pwClean) {
-        authSuccess = true;
-      } else if (supabaseClient.auth && candidate.email) {
-        const { error: authErr } = await supabaseClient.auth.signInWithPassword({
-          email: candidate.email,
-          password: pwClean
-        });
-        if (!authErr) authSuccess = true;
-      }
-
-      if (!authSuccess) {
-        state._authAlertModal = {
-          open: true,
-          title: "Kata Sandi Salah",
-          message: "Kata sandi yang Anda masukkan tidak sesuai. Silakan periksa kembali."
-        };
-        return;
-      }
-      matched = candidate;
+      state._authAlertModal = {
+        open: true,
+        title: "Gagal Masuk",
+        message: "Email/NIP atau kata sandi tidak sesuai."
+      };
+      return;
     }
 
     if (String(matched.status || "Aktif") === "Nonaktif") {
+      if (supabaseClient.auth && typeof supabaseClient.auth.signOut === "function") {
+        try {
+          await supabaseClient.auth.signOut();
+        } catch (_) {}
+      }
       state._authAlertModal = {
         open: true,
         title: "Akun Dinonaktifkan",
@@ -272,15 +267,16 @@ export async function handleStaffLogin(identifierInput, passwordInput) {
       return;
     }
 
-    state.session = { role: "staff", profile: matched };
+    const safeMatched = sanitizeProfile(matched);
+    state.session = { role: "staff", profile: safeMatched };
     state.activeMenu = "dashboard";
-    state.settings.printIdentity = loadUserPrintIdentityFromStorageOrProfile(matched);
-    localStorage.setItem("sapa_staff_session_v1", JSON.stringify(matched));
+    state.settings.printIdentity = loadUserPrintIdentityFromStorageOrProfile(safeMatched);
+    localStorage.setItem(storageKey("staff_session_v1"), JSON.stringify(safeMatched));
     syncBrowserUrl(MENU_ROUTE_PATHS.dashboard);
-    startStaffPresence(matched);
+    startStaffPresence(safeMatched);
     startAutoSync();
     await fetchAllData(false);
-    showToast(`Selamat datang, ${matched.nama_lengkap}!`, "success");
+    showToast(`Selamat datang, ${safeMatched.nama_lengkap}!`, "success");
   } catch (err) {
     state._authAlertModal = {
       open: true,
@@ -296,6 +292,15 @@ export async function handleStaffLogin(identifierInput, passwordInput) {
 export async function handleStudentLogin(tokenInput) {
   const tk = String(tokenInput || "").trim().toUpperCase();
   if (!tk) return;
+  if (!/^[A-Z0-9_-]{3,32}$/.test(tk)) {
+    state._authAlertModal = {
+      open: true,
+      title: "Format TOKEN Tidak Valid",
+      message: "Kode TOKEN hanya boleh berisi huruf, angka, tanda hubung (-), atau garis bawah (_) sepanjang 3–32 karakter."
+    };
+    triggerRender();
+    return;
+  }
 
   const supabaseClient = getSupabaseClient();
   state.loading = true;
@@ -360,7 +365,7 @@ export async function handleStudentLogin(tokenInput) {
     matched.active_device_info = deviceLabel;
 
     state.session = { role: "student", student: matched, deviceSid };
-    localStorage.setItem("sapa_student_session_v1", JSON.stringify({ student: matched, deviceSid }));
+    localStorage.setItem(storageKey("student_session_v1"), JSON.stringify({ student: matched, deviceSid }));
     syncBrowserUrl("/portalmurid/");
     startStudentHeartbeat();
     await fetchAllData(false);
@@ -396,8 +401,8 @@ export async function forceStudentLogoutToLogin(title, message, { clearAssessmen
   const stuId = state.session?.student?.id;
   if (stuId && clearAssessmentId) {
     try {
-      localStorage.removeItem(`sapa_exam_start_${stuId}_${clearAssessmentId}`);
-      localStorage.removeItem(`sapa_exam_ans_${stuId}_${clearAssessmentId}`);
+      localStorage.removeItem(storageKey(`exam_start_${stuId}_${clearAssessmentId}`));
+      localStorage.removeItem(storageKey(`exam_ans_${stuId}_${clearAssessmentId}`));
     } catch (_) {}
   }
   document.body.classList.remove("sapa-focus-exam-active");
@@ -407,7 +412,7 @@ export async function forceStudentLogoutToLogin(title, message, { clearAssessmen
     }
   } catch (_) {}
 
-  localStorage.removeItem("sapa_student_session_v1");
+  localStorage.removeItem(storageKey("student_session_v1"));
   try { sessionStorage.clear(); } catch (_) {}
 
   state.session = null;
@@ -441,7 +446,7 @@ export function startStudentHeartbeat() {
     try {
       const stuIdStr = String(stuInit.id);
       const ch = supabaseClientInit
-        .channel("sapa-student-control")
+        .channel(channelName("student-control"))
         .on("broadcast", { event: "student-control" }, async ({ payload }) => {
           if (!payload || String(payload.studentId) !== stuIdStr || state.session?.role !== "student") return;
           if (payload.action === "block") {
@@ -497,7 +502,11 @@ export function startStudentHeartbeat() {
     if (!state.session || state.session.role !== "student" || !supabaseClient) return;
     const stu = state.session.student;
     try {
-      const { data } = await supabaseClient.from("students").select("*").eq("id", stu.id).maybeSingle();
+      const { data } = await supabaseClient
+        .from("students")
+        .select("id,is_blocked,active_device_info,active_session_id")
+        .eq("id", stu.id)
+        .maybeSingle();
       if (data) {
         const devInfo = String(data.active_device_info || "");
         if (devInfo.startsWith(FORCE_LOGOUT_PREFIX) || data.is_blocked) {
@@ -542,8 +551,13 @@ export async function logoutSession(silent = false) {
         .eq("id", state.session.student.id);
     } catch (_) {}
   }
-  localStorage.removeItem("sapa_staff_session_v1");
-  localStorage.removeItem("sapa_student_session_v1");
+  if (supabaseClient?.auth && typeof supabaseClient.auth.signOut === "function") {
+    try {
+      await supabaseClient.auth.signOut();
+    } catch (_) {}
+  }
+  localStorage.removeItem(storageKey("staff_session_v1"));
+  localStorage.removeItem(storageKey("student_session_v1"));
   state.session = null;
   state.activeMenu = "dashboard";
   state.expandedSidebarGroups = {
@@ -563,10 +577,14 @@ export async function logoutSession(silent = false) {
 
 export async function restoreSavedSession() {
   try {
-    const savedStaff = localStorage.getItem("sapa_staff_session_v1");
+    const savedStaff = localStorage.getItem(storageKey("staff_session_v1"));
     if (savedStaff) {
-      const prof = JSON.parse(savedStaff);
-      if (prof && prof.id) {
+      const parsedProf = JSON.parse(savedStaff);
+      if (parsedProf && parsedProf.id) {
+        const prof = sanitizeProfile(parsedProf);
+        if (parsedProf.password_plain !== undefined) {
+          localStorage.setItem(storageKey("staff_session_v1"), JSON.stringify(prof));
+        }
         state.session = { role: "staff", profile: prof };
         state.settings.printIdentity = loadUserPrintIdentityFromStorageOrProfile(prof);
         applyInitialRouteFromLocation();
@@ -578,7 +596,7 @@ export async function restoreSavedSession() {
       }
     }
 
-    const savedStu = localStorage.getItem("sapa_student_session_v1");
+    const savedStu = localStorage.getItem(storageKey("student_session_v1"));
     if (savedStu) {
       const parsed = JSON.parse(savedStu);
       if (parsed?.student?.id) {

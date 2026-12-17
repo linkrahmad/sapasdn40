@@ -1,4 +1,4 @@
-import { COPYRIGHT_TEXT } from "../lib/config.js";
+import { COPYRIGHT_TEXT, storageKey } from "../lib/config.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, renderSapaLogoBadge, getProfileInitials, getTeacherExtraProfile } from "../utils/formatters.js";
 import { isAdminUser } from "../utils/permissions.js";
@@ -544,7 +544,7 @@ export function bindStaffShellEvents() {
       const firstChildId = btn.getAttribute("data-first-child");
       if (state.sidebarCollapsed && window.innerWidth >= 1024) {
         state.sidebarCollapsed = false;
-        localStorage.setItem("sapa_sidebar_collapsed_v1", "false");
+        localStorage.setItem(storageKey("sidebar_collapsed_v1"), "false");
         state.expandedSidebarGroups[gid] = true;
         if (firstChildId) {
           navigateTo(firstChildId);
@@ -577,7 +577,7 @@ export function bindStaffShellEvents() {
     btn.addEventListener("click", () => {
       const nextTheme = btn.getAttribute("data-set-theme") === "dark" ? "dark" : "light";
       state.theme = nextTheme;
-      localStorage.setItem("sapa_theme_v1", nextTheme);
+      localStorage.setItem(storageKey("theme_v1"), nextTheme);
       document.body.classList.toggle("sapa-dark", nextTheme === "dark");
       triggerRender();
     });
@@ -585,7 +585,7 @@ export function bindStaffShellEvents() {
 
   document.getElementById("btn-toggle-sidebar-collapse")?.addEventListener("click", () => {
     state.sidebarCollapsed = !state.sidebarCollapsed;
-    localStorage.setItem("sapa_sidebar_collapsed_v1", String(state.sidebarCollapsed));
+    localStorage.setItem(storageKey("sidebar_collapsed_v1"), String(state.sidebarCollapsed));
     triggerRender();
   });
 

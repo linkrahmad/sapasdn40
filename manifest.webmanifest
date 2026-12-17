@@ -1,0 +1,20 @@
+{
+  "name": "SAPA — Sistem Administrasi Pembelajaran & Asesmen",
+  "short_name": "SAPA",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#dceeff",
+  "theme_color": "#081124",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png?v=2026",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg?v=2026",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

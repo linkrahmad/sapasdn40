@@ -34,21 +34,32 @@ export function fileToCompressedDataUrl(file, maxDim = 900) {
   });
 }
 
+const ALLOWED_IMAGE_MIME_TO_EXT = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp"
+};
+
 export async function uploadImageToStorage(file, folder = "general", maxDim = 900) {
+  if (!file || !ALLOWED_IMAGE_MIME_TO_EXT[file.type]) {
+    throw new Error("Format gambar tidak didukung. Hanya file JPG, PNG, atau WEBP yang diizinkan.");
+  }
+
   const maxMB = Number(state.settings.maxImageSizeMB || DEFAULT_MAX_IMAGE_SIZE_MB);
   if (file.size > maxMB * 1024 * 1024) {
     throw new Error(`Ukuran gambar melebihi batas maksimal ${maxMB} MB.`);
   }
 
   const supabaseClient = getSupabaseClient();
-  const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
-  const path = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const ext = ALLOWED_IMAGE_MIME_TO_EXT[file.type];
+  const safeFolder = String(folder || "general").replace(/[^a-z0-9_-]/gi, "") || "general";
+  const path = `${safeFolder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
   if (supabaseClient && supabaseClient.storage) {
     try {
       const { error: upErr } = await supabaseClient.storage
         .from(QUESTION_IMAGES_BUCKET)
-        .upload(path, file, { cacheControl: "3600", upsert: false });
+        .upload(path, file, { cacheControl: "3600", upsert: false, contentType: file.type });
       if (!upErr) {
         const { data: pub } = supabaseClient.storage.from(QUESTION_IMAGES_BUCKET).getPublicUrl(path);
         if (pub?.publicUrl) {

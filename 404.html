@@ -14,7 +14,7 @@
       var pathname = l.pathname || "/";
       var href = l.href || "";
       // Jangan alihkan permintaan file statis atau callback autentikasi/token
-      var isStaticAsset = /\.(js|mjs|css|png|jpg|jpeg|gif|webp|svg|ico|json|sql|woff2?|ttf|eot|map|txt|xml)$/i.test(pathname);
+      var isStaticAsset = /\.(js|mjs|css|png|jpg|jpeg|gif|webp|svg|ico|json|webmanifest|sql|woff2?|ttf|eot|map|txt|xml)$/i.test(pathname);
       var isAuthCallback = /(access_token=|refresh_token=|id_token=|auth\/v1\/callback)/i.test(href);
       if (isStaticAsset || isAuthCallback) return;
 
