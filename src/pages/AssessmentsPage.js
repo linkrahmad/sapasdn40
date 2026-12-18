@@ -1394,10 +1394,11 @@ export function bindAssessmentsEvents() {
         );
       } else {
         triggerRender();
+        const firstRej = parsed.rejected[0];
         showToast(
           parsed.rejected.length > 0
-            ? `Tidak ada soal diimpor (${parsed.rejected.length} baris/kartu tidak valid).`
-            : "Tidak ada soal baru di dalam file (hanya baris/kartu kosong).",
+            ? `Tidak ada soal diimpor: ${parsed.rejected.length} baris/kartu ditolak (${firstRej.ref}: ${firstRej.reason}).`
+            : "Tidak ada soal baru yang terisi di dalam file (seluruh baris/kartu masih kosong).",
           "warning"
         );
       }

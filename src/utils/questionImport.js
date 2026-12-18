@@ -145,7 +145,10 @@ export async function downloadQuestionTemplate(kind = "xlsx") {
 }
 
 function cleanPlaceholderValue(rawVal) {
-  const s = String(rawVal ?? "").replace(/\r\n/g, "\n").trim();
+  const s = String(rawVal ?? "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\r\n/g, "\n")
+    .trim();
   if (!s) return "";
   if (V1_PLACEHOLDER_PATTERNS.some((re) => re.test(s))) return "";
   return s;
@@ -482,7 +485,7 @@ function getDocxParagraphText(pEl) {
     }
   };
   walk(pEl);
-  return out;
+  return out.replace(/\u00a0/g, " ");
 }
 
 function getDocxCellParagraphs(tcEl) {
@@ -500,22 +503,69 @@ function getDocxElementAllText(el) {
     }
   };
   collectP(el);
-  return ps.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  return ps.filter(Boolean).join(" ").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function matchDocxCardFieldLabel(labelRaw) {
-  const lbl = String(labelRaw || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const lbl = String(labelRaw || "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
   if (!lbl) return "";
-  if (lbl.startsWith("tipe soal") || lbl === "tipe") return "tipe";
+  if (lbl.startsWith("tipe soal") || lbl === "tipe" || lbl.startsWith("tipe (")) return "tipe";
   if (lbl.startsWith("stimulus") || lbl.includes("teks bacaan")) return "stimulus";
   if (lbl.startsWith("pertanyaan")) return "pertanyaan";
-  if (lbl.startsWith("opsi a") || lbl.includes("pernyataan (bs)") || lbl.includes("daftar kiri")) return "opsiA";
-  if (lbl.startsWith("opsi b") || lbl.includes("daftar kanan")) return "opsiB";
+  if (
+    lbl.startsWith("opsi a") ||
+    lbl.includes("pernyataan bs") ||
+    lbl.includes("pernyataan (bs)") ||
+    lbl.includes("daftar kiri") ||
+    lbl.includes("kiri jodoh")
+  ) {
+    return "opsiA";
+  }
+  if (lbl.startsWith("opsi b") || lbl.includes("daftar kanan") || lbl.includes("kanan jodoh")) return "opsiB";
   if (lbl.startsWith("opsi c")) return "opsiC";
   if (lbl.startsWith("opsi d")) return "opsiD";
   if (lbl.startsWith("kunci jawaban") || lbl === "kunci") return "kunci";
   if (lbl.startsWith("poin") || lbl.startsWith("bobot")) return "poin";
   return "";
+}
+
+function flattenDocxBodyFlowNodes(bodyEl) {
+  const nodes = [];
+  const visit = (parentEl) => {
+    for (const child of Array.from(parentEl?.childNodes || [])) {
+      if (child.nodeType !== 1) continue;
+      if (child.localName === "p" || child.localName === "tbl") {
+        nodes.push(child);
+      } else if (child.localName === "sdt") {
+        const sdtContent = getDirectChildrenByLocalName(child, "sdtContent")[0];
+        if (sdtContent) visit(sdtContent);
+      }
+    }
+  };
+  visit(bodyEl);
+  return nodes;
+}
+
+function extractDocxCardRawFields(trs, startRowIdx = 0) {
+  const rawFields = {};
+  let matchedLabelsCount = 0;
+  for (let i = startRowIdx; i < trs.length; i++) {
+    const tcs = getDirectChildrenByLocalName(trs[i], "tc");
+    if (tcs.length < 2) continue;
+    const leftParagraphs = getDocxCellParagraphs(tcs[0]);
+    const leftLabel = (leftParagraphs[0] || "").replace(/\s+/g, " ").trim();
+    const fieldKey = matchDocxCardFieldLabel(leftLabel);
+    if (!fieldKey) continue;
+    matchedLabelsCount++;
+    const rightParagraphs = getDocxCellParagraphs(tcs[1]);
+    const rightVal = rightParagraphs.join("\n").trim();
+    rawFields[fieldKey] = rightVal;
+  }
+  return { rawFields, matchedLabelsCount };
 }
 
 async function parseDocxQuestionDocument(arrayBuffer, { assessmentId, existingQuestions }) {
@@ -548,22 +598,22 @@ async function parseDocxQuestionDocument(arrayBuffer, { assessmentId, existingQu
   let pendingCardHeader = null;
   let inExampleZone = false;
 
-  const children = Array.from(bodyEl.childNodes || []).filter((n) => n.nodeType === 1);
-  for (const child of children) {
+  const flowNodes = flattenDocxBodyFlowNodes(bodyEl);
+  for (const child of flowNodes) {
     if (child.localName === "p") {
       const pText = getDocxParagraphText(child).replace(/\s+/g, " ").trim();
       if (!pText) continue;
-
-      if (/CONTOH\s+PENGISIAN|TIDAK\s+IKUT\s+DIIMPOR|CONTOH\s+TAMPILAN\s+KARTU\s+SOAL/i.test(pText)) {
-        pendingCardHeader = null;
-        inExampleZone = true;
-        continue;
-      }
 
       const hdrMatch = pText.match(/^BUTIR\s+SOAL(?:\s+(\d+))?\b/i);
       if (hdrMatch) {
         inExampleZone = false;
         pendingCardHeader = hdrMatch[0].toUpperCase();
+        continue;
+      }
+
+      if (/CONTOH\s+PENGISIAN|TIDAK\s+IKUT\s+DIIMPOR|CONTOH\s+TAMPILAN\s+KARTU\s+SOAL/i.test(pText)) {
+        pendingCardHeader = null;
+        inExampleZone = true;
         continue;
       }
 
@@ -573,53 +623,57 @@ async function parseDocxQuestionDocument(arrayBuffer, { assessmentId, existingQu
 
     if (child.localName === "tbl") {
       const trs = getDirectChildrenByLocalName(child, "tr");
-      const fullTblText = getDocxElementAllText(child);
+      if (trs.length === 0) continue;
 
+      const firstRowCells = getDirectChildrenByLocalName(trs[0], "tc");
+      const firstCellText = firstRowCells[0]
+        ? getDocxCellParagraphs(firstRowCells[0]).filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
+        : "";
+      const tblHdrMatch = firstCellText.match(/^BUTIR\s+SOAL(?:\s+(\d+))?\b/i);
+
+      // Kasus A: Tabel gabungan MS Word (header BUTIR SOAL XX berada di Baris 0, Baris 1..9 = Label-Nilai dalam 1 tabel 10x2)
+      if (tblHdrMatch && trs.length > 2) {
+        inExampleZone = false;
+        pendingCardHeader = null;
+        const cardLabel = tblHdrMatch[0].toUpperCase();
+        const { rawFields, matchedLabelsCount } = extractDocxCardRawFields(trs, 1);
+        if (matchedLabelsCount < 4) continue;
+
+        const res = validateAndBuildQuestionRecord(rawFields, {
+          refLabel: cardLabel,
+          assessmentId,
+          existingStimulusMap
+        });
+        if (res.status === "empty") skippedEmpty++;
+        else if (res.status === "rejected") rejected.push({ ref: res.ref, reason: res.reason });
+        else validRecords.push(res.record);
+        continue;
+      }
+
+      // Kasus B1: Tabel header terpisah v2 (1x2 navy yang diawali BUTIR SOAL XX, diikuti tabel 9x2 di elemen berikutnya)
+      if (tblHdrMatch && trs.length <= 2) {
+        inExampleZone = false;
+        pendingCardHeader = tblHdrMatch[0].toUpperCase();
+        continue;
+      }
+
+      const fullTblText = getDocxElementAllText(child);
       if (/CONTOH\s+PENGISIAN|TIDAK\s+IKUT\s+DIIMPOR/i.test(fullTblText)) {
         pendingCardHeader = null;
         inExampleZone = true;
         continue;
       }
 
-      // Header kartu v2 (tabel 1x2 navy yang diawali BUTIR SOAL XX)
-      if (trs.length <= 2) {
-        const firstRowCells = getDirectChildrenByLocalName(trs[0], "tc");
-        const firstCellText = firstRowCells[0] ? getDocxCellParagraphs(firstRowCells[0]).filter(Boolean).join(" ").trim() : "";
-        const tblHdrMatch = firstCellText.match(/^BUTIR\s+SOAL(?:\s+(\d+))?\b/i);
-        if (tblHdrMatch) {
-          inExampleZone = false;
-          pendingCardHeader = tblHdrMatch[0].toUpperCase();
-          continue;
-        }
-      }
-
-      // Filter ketat: hanya proses tabel kartu 9x2 yang langsung didahului penanda BUTIR SOAL XX
+      // Kasus B2: Tabel isi 9x2 terpisah yang langsung didahului penanda BUTIR SOAL XX
       if (inExampleZone || !pendingCardHeader) {
         pendingCardHeader = null;
         continue;
       }
 
-      const rawFields = {};
-      let matchedLabelsCount = 0;
-      for (const tr of trs) {
-        const tcs = getDirectChildrenByLocalName(tr, "tc");
-        if (tcs.length < 2) continue;
-        const leftParagraphs = getDocxCellParagraphs(tcs[0]);
-        const leftLabel = leftParagraphs[0] || "";
-        const fieldKey = matchDocxCardFieldLabel(leftLabel);
-        if (!fieldKey) continue;
-        matchedLabelsCount++;
-        const rightParagraphs = getDocxCellParagraphs(tcs[1]);
-        const rightVal = rightParagraphs.join("\n").trim();
-        rawFields[fieldKey] = rightVal;
-      }
-
       const cardLabel = pendingCardHeader;
       pendingCardHeader = null;
-
-      if (matchedLabelsCount < 4) {
-        continue;
-      }
+      const { rawFields, matchedLabelsCount } = extractDocxCardRawFields(trs, 0);
+      if (matchedLabelsCount < 4) continue;
 
       const res = validateAndBuildQuestionRecord(rawFields, {
         refLabel: cardLabel,
