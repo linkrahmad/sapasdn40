@@ -1118,3 +1118,15 @@ body.sapa-dark .sapa-quick-emerald { background: linear-gradient(135deg, #1f293d
   animation: sapaShimmerSweep 5.5s ease-in-out infinite;
   pointer-events: none;
 }
+
+body.sapa-dark .sapa-template-popover {
+  background-color: #1a2334 !important;
+  border-color: #334155 !important;
+  box-shadow: 0 20px 40px -12px rgba(2, 6, 23, 0.78) !important;
+}
+body.sapa-dark .sapa-template-popover [role="menuitem"] {
+  color: #f1f5f9 !important;
+}
+body.sapa-dark .sapa-template-popover [role="menuitem"]:hover {
+  background-color: #25334d !important;
+}

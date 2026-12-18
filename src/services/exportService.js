@@ -3,6 +3,26 @@ import { formatScoreNumber, formatIndonesianFullDate, showToast, formatSemesterD
 import { getAllowedClasses, isStudentActive } from "../utils/permissions.js";
 import { getResolvedPrintSignatureContext } from "./printIdentityService.js";
 
+/**
+ * Mencegah Excel/CSV Formula Injection dengan mengawali string berbahaya (=, +, -, @, \t, \r) dengan tanda kutip tunggal (').
+ */
+export function sanitizeSpreadsheetCell(val) {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "number" || typeof val === "boolean") return val;
+  const s = String(val);
+  if (/^[=+\-@\t\r]/.test(s)) {
+    return `'${s}`;
+  }
+  return s;
+}
+
+function safeAoaToSheet(aoa) {
+  const sanitized = (aoa || []).map((row) =>
+    Array.isArray(row) ? row.map((cell) => sanitizeSpreadsheetCell(cell)) : row
+  );
+  return window.XLSX.utils.aoa_to_sheet(sanitized);
+}
+
 export function exportStyledTableExcel({ title, subtitle, headers, rows, filename }) {
   if (!window.XLSX) {
     showToast("Library XLSX belum siap.", "error");
@@ -22,7 +42,7 @@ export function exportStyledTableExcel({ title, subtitle, headers, rows, filenam
     ...(rows || [])
   ];
 
-  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  const ws = safeAoaToSheet(aoa);
   const colWidths = headers.map((h, colIdx) => {
     let maxLen = String(h || "").length + 4;
     (rows || []).forEach((r) => {
@@ -109,7 +129,7 @@ export function exportAttendanceExcel(mode, params) {
       );
       aoa.push([idx + 1, s.nama_lengkap, s.jenis_kelamin || "L", rec?.status || "-", rec?.keterangan || ""]);
     });
-    const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+    const ws = safeAoaToSheet(aoa);
     const wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, "Absensi_Harian");
     window.XLSX.writeFile(wb, `Absensi_Harian_${kelas}_${tanggal}.xlsx`);
@@ -135,7 +155,7 @@ export function exportAttendanceExcel(mode, params) {
     const c = (code) => recs.filter((r) => String(r.status || "").toUpperCase() === code).length;
     aoa.push([idx + 1, s.nama_lengkap, c("H"), c("S"), c("I"), c("A")]);
   });
-  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  const ws = safeAoaToSheet(aoa);
   const wb = window.XLSX.utils.book_new();
   window.XLSX.utils.book_append_sheet(wb, ws, "Rekap_Absensi");
   window.XLSX.writeFile(wb, `Rekap_Absensi_${kelas}.xlsx`);
@@ -172,7 +192,7 @@ export function exportQuestionsExcel(assessmentId) {
     ]);
   });
 
-  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  const ws = safeAoaToSheet(aoa);
   const wb = window.XLSX.utils.book_new();
   window.XLSX.utils.book_append_sheet(wb, ws, "Bank_Soal");
   window.XLSX.writeFile(wb, `Bank_Soal_${(asm?.judul || "Asesmen").replace(/[^a-zA-Z0-9_-]/g, "_")}.xlsx`);
@@ -201,7 +221,7 @@ export function exportRekapExcel(kelas, assessmentId) {
     aoa.push([idx + 1, s.nama_lengkap, s.jenis_kelamin || "L", hasScore ? formatScoreNumber(nilai) : "-", status]);
   });
 
-  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  const ws = safeAoaToSheet(aoa);
   const wb = window.XLSX.utils.book_new();
   window.XLSX.utils.book_append_sheet(wb, ws, "Rekap Nilai");
   window.XLSX.writeFile(wb, `Rekap_Nilai_${kelas}_${asm?.mata_pelajaran || "Asesmen"}.xlsx`);
@@ -227,7 +247,7 @@ export function exportTeacherAdminExcel(rows) {
       r.is_verified ? `Terverifikasi (${r.verified_by || "Admin"})` : "Belum"
     ]);
   });
-  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  const ws = safeAoaToSheet(aoa);
   const wb = window.XLSX.utils.book_new();
   window.XLSX.utils.book_append_sheet(wb, ws, "Administrasi_Guru");
   window.XLSX.writeFile(wb, "Laporan_Administrasi_Guru_SAPA.xlsx");
@@ -437,7 +457,7 @@ export function exportSasRekapExcel(sasData) {
     aoa.push([`${c.code} : ${c.full}`]);
   });
 
-  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  const ws = safeAoaToSheet(aoa);
   const totalCols = 2 + subCount + 4;
   ws["!merges"] = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } },
@@ -745,7 +765,7 @@ export function exportStudentReportExcel(report) {
   ];
   aoa.push(avgRow);
 
-  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  const ws = safeAoaToSheet(aoa);
   const totalCols = 2 + slmCount + 8;
   ws["!merges"] = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } },

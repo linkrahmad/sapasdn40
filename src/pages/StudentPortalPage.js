@@ -11,7 +11,9 @@ import {
   getAssessmentEffectiveStatus,
   getAssessmentSchedule,
   formatScheduleShortId,
-  getSubjectColorTheme
+  getSubjectColorTheme,
+  sanitizeRichHtml,
+  sanitizeUrl
 } from "../utils/formatters.js";
 import { computeAssessmentScore, parseStructuredOptions } from "../utils/scoring.js";
 import { fetchAllData } from "../services/dataService.js";
@@ -904,8 +906,8 @@ export function renderStudentPortalPage() {
             <div class="flex items-center gap-3.5 min-w-0">
               <div class="relative shrink-0">
                 ${
-                  stu.foto_url
-                    ? `<img src="${escapeHtml(stu.foto_url)}" alt="${escapeHtml(stu.nama_lengkap)}" class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border-2 border-white/30 shadow-md" />`
+                  sanitizeUrl(stu.foto_url)
+                    ? `<img src="${escapeHtml(sanitizeUrl(stu.foto_url))}" alt="${escapeHtml(stu.nama_lengkap)}" class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border-2 border-white/30 shadow-md" />`
                     : `<div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-blue-400 to-indigo-600 text-white font-extrabold text-base flex items-center justify-center border-2 border-white/30 shadow-md">
                         ${escapeHtml(initials)}
                       </div>`
@@ -1182,13 +1184,13 @@ function renderFocusExamScreen() {
               const hasStimImg = Boolean(String(q.stimulus_img_url || "").trim());
               if (!hasStimText && !hasStimImg) return "";
               return `<div class="sapa-exam-stimulus p-4 rounded-2xl bg-blue-50/60 border border-blue-100 text-sm text-slate-800 space-y-2">
-                ${hasStimText ? `<div>${q.stimulus_bacaan}</div>` : ""}
-                ${hasStimImg ? `<img src="${escapeHtml(q.stimulus_img_url)}" class="max-h-60 rounded-xl border border-slate-200" />` : ""}
+                ${hasStimText ? `<div>${sanitizeRichHtml(q.stimulus_bacaan)}</div>` : ""}
+                ${hasStimImg && sanitizeUrl(q.stimulus_img_url) ? `<img src="${escapeHtml(sanitizeUrl(q.stimulus_img_url))}" class="max-h-60 rounded-xl border border-slate-200" />` : ""}
               </div>`;
             })()}
 
-            <div class="sapa-exam-question-text text-sm sm:text-base text-slate-900 leading-relaxed">${q.pertanyaan || ""}</div>
-            ${q.gambar_url ? `<img src="${escapeHtml(q.gambar_url)}" class="max-h-64 rounded-xl border border-slate-200" />` : ""}
+            <div class="sapa-exam-question-text text-sm sm:text-base text-slate-900 leading-relaxed">${sanitizeRichHtml(q.pertanyaan || "")}</div>
+            ${sanitizeUrl(q.gambar_url) ? `<img src="${escapeHtml(sanitizeUrl(q.gambar_url))}" class="max-h-64 rounded-xl border border-slate-200" />` : ""}
 
             <div class="sapa-exam-options pt-2 space-y-2.5">
               ${renderExamQuestionInput(q, tipe, meta, ans)}
@@ -1262,7 +1264,7 @@ function renderExamQuestionInput(q, tipe, meta, ans) {
     return ["A", "B", "C", "D"]
       .map((opt) => {
         const txt = q[`opsi_${opt.toLowerCase()}`];
-        const img = q[`opsi_img_${opt.toLowerCase()}`];
+        const img = sanitizeUrl(q[`opsi_img_${opt.toLowerCase()}`]);
         if (!txt && !img) return "";
         const isChecked = tipe === "PG" ? String(ans || "") === opt : selectedArr.includes(opt);
         return `
@@ -1383,7 +1385,7 @@ function renderExamQuestionInput(q, tipe, meta, ans) {
                             : ""
                         }
                       </div>
-                      ${p.kiriImg ? `<img src="${escapeHtml(p.kiriImg)}" class="max-h-20 rounded-lg border border-slate-200" />` : ""}
+                      ${sanitizeUrl(p.kiriImg) ? `<img src="${escapeHtml(sanitizeUrl(p.kiriImg))}" class="max-h-20 rounded-lg border border-slate-200" />` : ""}
                     </button>
                     <span data-jodoh-left-dot="${idx}"
                       style="background-color:${isPaired || isSel ? color : "#cbd5e1"};"
@@ -1418,7 +1420,7 @@ function renderExamQuestionInput(q, tipe, meta, ans) {
                           : "bg-white border-slate-200 hover:border-blue-300"
                       }">
                       <span>${escapeHtml(r.value)}</span>
-                      ${r.img ? `<img src="${escapeHtml(r.img)}" class="max-h-20 rounded-lg border border-slate-200" />` : ""}
+                      ${sanitizeUrl(r.img) ? `<img src="${escapeHtml(sanitizeUrl(r.img))}" class="max-h-20 rounded-lg border border-slate-200" />` : ""}
                     </button>
                   </div>
                 `;

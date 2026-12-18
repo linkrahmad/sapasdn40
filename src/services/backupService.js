@@ -3,10 +3,117 @@ import { getSupabaseClient } from "../lib/supabase.js";
 import { state } from "../state/store.js";
 import { fetchAllData } from "./dataService.js";
 import { loadAllTeacherExtraProfiles } from "../utils/formatters.js";
+import { isAdminUser } from "../utils/permissions.js";
 
 export const BACKUP_FORMAT_VERSION = "SAPA_BACKUP_V1";
 export const BACKUP_APP_VERSION = "2026.12";
+export const MAX_RESTORE_FILE_BYTES = 25 * 1024 * 1024;
 const BACKUP_LOGS_STORAGE_KEY = storageKey("backup_logs_v1");
+
+const RESTORE_TABLE_ALLOWLIST = new Set([
+  "classes",
+  "subjects",
+  "students",
+  "profiles",
+  "assessments",
+  "questions",
+  "exam_sessions",
+  "attendance",
+  "school_settings",
+  "teacher_administrations",
+  "student_manual_scores",
+  "backup_restore_logs"
+]);
+
+const RESTORE_COLUMN_ALLOWLIST = {
+  classes: new Set(["id", "nama_kelas", "is_active", "created_at"]),
+  subjects: new Set(["id", "nama_mapel", "kode_mapel", "is_active", "created_at"]),
+  students: new Set([
+    "id", "nama_lengkap", "jenis_kelamin", "kelas", "token", "access_code",
+    "foto_url", "is_active", "is_blocked", "active_session_id", "active_device_info",
+    "last_active_at", "created_at"
+  ]),
+  profiles: new Set([
+    "id", "nama_lengkap", "email", "nip", "role", "jenis_guru", "kelas_ampuhan",
+    "mapel_ampuhan", "status", "avatar_url", "foto_url", "print_identity_json",
+    "tempat_tanggal_lahir", "jenis_kelamin", "pendidikan", "no_hp", "alamat",
+    "deskripsi", "created_at"
+  ]),
+  assessments: new Set([
+    "id", "judul", "mata_pelajaran", "jenis_sumatif", "kelas_target", "semester",
+    "tahun_pelajaran", "durasi", "kktp", "is_active", "jadwal_mulai", "jadwal_selesai",
+    "created_by", "created_at"
+  ]),
+  questions: new Set([
+    "id", "assessment_id", "urutan", "tipe", "stimulus_bacaan", "stimulus_img_url",
+    "pertanyaan", "opsi_a", "opsi_b", "opsi_c", "opsi_d", "opsi_img_a", "opsi_img_b",
+    "opsi_img_c", "opsi_img_d", "opsi_json", "kunci_jawaban", "poin", "gambar_url",
+    "stimulus_group", "created_at"
+  ]),
+  exam_sessions: new Set([
+    "id", "assessment_id", "student_id", "status", "jawaban_json",
+    "pelanggaran_fokus", "skor", "started_at", "created_at"
+  ]),
+  attendance: new Set([
+    "id", "student_id", "kelas", "tanggal", "status", "keterangan",
+    "catatan_audit", "created_at"
+  ]),
+  school_settings: new Set([
+    "id", "gov_line1", "gov_line2", "nama_sekolah", "alamat_sekolah", "kota",
+    "max_image_size_mb", "nama_kepsek", "nip_kepsek", "kktp_per_kelas_json", "updated_at"
+  ]),
+  teacher_administrations: new Set([
+    "id", "teacher_id", "teacher_name", "judul", "jenis_dokumen", "mata_pelajaran",
+    "kelas", "semester", "tahun_pelajaran", "status", "is_verified", "verified_by",
+    "verified_at", "catatan", "file_url", "file_name", "created_at", "updated_at"
+  ]),
+  student_manual_scores: new Set([
+    "id", "student_id", "kelas", "mata_pelajaran", "semester", "tahun_pelajaran",
+    "nilai_guru", "updated_by", "history_json", "updated_at"
+  ])
+};
+
+function assertBackupAdmin() {
+  if (!isAdminUser(state.session?.profile)) {
+    throw new Error("Akses ditolak: hanya Administrator Sekolah yang diizinkan melakukan Backup & Restore.");
+  }
+}
+
+function stripDangerousKeys(val, depth = 0) {
+  if (depth > 15 || val === null || typeof val !== "object") return val;
+  if (Array.isArray(val)) return val.map((item) => stripDangerousKeys(item, depth + 1));
+  const out = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    out[k] = stripDangerousKeys(v, depth + 1);
+  }
+  return out;
+}
+
+function sanitizeBackupProfileRow(p) {
+  const clean = stripDangerousKeys(p || {});
+  delete clean.password_plain;
+  delete clean.session_token_hash;
+  return clean;
+}
+
+function sanitizeBackupStudentRow(s) {
+  const clean = stripDangerousKeys(s || {});
+  delete clean.session_token_hash;
+  return clean;
+}
+
+function filterRestoreRowByAllowlist(table, row) {
+  if (!RESTORE_TABLE_ALLOWLIST.has(table)) return null;
+  const allowedCols = RESTORE_COLUMN_ALLOWLIST[table];
+  const clean = stripDangerousKeys(row || {});
+  if (!allowedCols) return clean;
+  const filtered = {};
+  for (const [k, v] of Object.entries(clean)) {
+    if (allowedCols.has(k)) filtered[k] = v;
+  }
+  return filtered;
+}
 
 export const BACKUP_MODULES = [
   {
@@ -162,6 +269,7 @@ function readLocalJsonSafe(key, fallbackVal = null) {
 }
 
 export async function buildBackupPayload(selectedModuleKeys, backupType = "full") {
+  assertBackupAdmin();
   await fetchAllData(false, { background: true });
   const keys = Array.isArray(selectedModuleKeys) && selectedModuleKeys.length > 0
     ? selectedModuleKeys
@@ -198,13 +306,13 @@ export async function buildBackupPayload(selectedModuleKeys, backupType = "full"
   }
   if (keys.includes("teachers")) {
     modules.teachers = {
-      profiles: d.profiles || [],
+      profiles: (d.profiles || []).map(sanitizeBackupProfileRow),
       teacher_administrations: d.teacher_administrations || [],
       teacher_biodata_local: loadAllTeacherExtraProfiles()
     };
   }
   if (keys.includes("students")) {
-    modules.students = { students: d.students || [] };
+    modules.students = { students: (d.students || []).map(sanitizeBackupStudentRow) };
   }
   if (keys.includes("attendance")) {
     modules.attendance = { attendance: d.attendance || [] };
@@ -299,9 +407,12 @@ export async function recordBackupRestoreLog(entry) {
 }
 
 export async function validateAndParseBackupFile(fileText, fileName = "") {
+  if (String(fileText || "").length > MAX_RESTORE_FILE_BYTES) {
+    return { valid: false, error: "Ukuran isi file backup melebihi batas maksimal 25 MB." };
+  }
   let parsed = null;
   try {
-    parsed = JSON.parse(String(fileText || ""));
+    parsed = stripDangerousKeys(JSON.parse(String(fileText || "")));
   } catch (_) {
     return { valid: false, error: "File bukan JSON yang valid atau struktur file rusak." };
   }
@@ -322,13 +433,14 @@ export async function validateAndParseBackupFile(fileText, fileName = "") {
   }
 
   const computed = await computeBackupChecksum(parsed.modules);
-  // Verifikasi integritas checksum (dukung kecocokan langsung maupun fallback hash jika dibuat di lingkungan tanpa subtle crypto)
+  // Verifikasi integritas checksum SHA-256 secara ketat (hanya izinkan FNV bila checksum asli berawalan FNV-)
   if (computed !== expectedChecksum) {
-    const fallbackComputed = fallbackDeterministicHash(stableStringify(parsed.modules));
-    if (fallbackComputed !== expectedChecksum) {
+    const allowFnv = expectedChecksum.startsWith("FNV-");
+    const fallbackComputed = allowFnv ? fallbackDeterministicHash(stableStringify(parsed.modules)) : "";
+    if (!allowFnv || fallbackComputed !== expectedChecksum) {
       return {
         valid: false,
-        error: "Validasi checksum gagal! File backup mungkin sudah dimodifikasi atau korup."
+        error: "Validasi checksum SHA-256 gagal! File backup mungkin sudah dimodifikasi atau korup."
       };
     }
   }
@@ -350,9 +462,15 @@ export async function validateAndParseBackupFile(fileText, fileName = "") {
 }
 
 async function upsertRowsWithFallback(supabaseClient, table, rows, chunkSize = 40) {
+  if (!RESTORE_TABLE_ALLOWLIST.has(table)) {
+    throw new Error(`Tabel '${table}' tidak termasuk dalam daftar tabel resmi SAPA.`);
+  }
   if (!Array.isArray(rows) || rows.length === 0) return { count: 0, warnings: [] };
   const warnings = [];
-  let workingRows = rows.map((r) => ({ ...r }));
+  let workingRows = rows
+    .map((r) => filterRestoreRowByAllowlist(table, r))
+    .filter((r) => r && Object.keys(r).length > 0);
+  if (workingRows.length === 0) return { count: 0, warnings: [] };
   let successCount = 0;
 
   for (let i = 0; i < workingRows.length; i += chunkSize) {
@@ -392,6 +510,9 @@ async function upsertRowsWithFallback(supabaseClient, table, rows, chunkSize = 4
 }
 
 async function clearTableBeforeReplace(supabaseClient, table, { preserveProfileId = null } = {}) {
+  if (!RESTORE_TABLE_ALLOWLIST.has(table)) {
+    throw new Error(`Tabel '${table}' tidak diizinkan untuk operasi pemulihan.`);
+  }
   let query = supabaseClient.from(table).delete();
   if (table === "profiles" && preserveProfileId) {
     query = query.neq("id", preserveProfileId);
@@ -407,6 +528,7 @@ async function clearTableBeforeReplace(supabaseClient, table, { preserveProfileI
 }
 
 export async function executeRestore(parsedBackup, { selectedModules, mode = "merge", onProgress }) {
+  assertBackupAdmin();
   const supabaseClient = getSupabaseClient();
   if (!supabaseClient) {
     throw new Error("Koneksi server SAPA (Supabase) tidak tersedia.");

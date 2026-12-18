@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net https://unpkg.com; object-src 'none'; base-uri 'self'; form-action 'self';" />
   <meta name="theme-color" content="#081124" />
   <meta name="description" content="SAPA — Sistem Administrasi Pembelajaran, Asesmen CBT, Rekap Nilai Kurikulum Merdeka, serta Backup & Restore Data Sekolah." />
   <title>SAPA — Sistem Administrasi Pembelajaran &amp; Asesmen</title>
@@ -238,8 +240,9 @@
     };
   </script>
 
-  <!-- Lucide Icons & SheetJS (XLSX) -->
+  <!-- Lucide Icons, JSZip & SheetJS (XLSX) -->
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
   <!-- jsPDF, jsPDF-AutoTable & docx -->
@@ -475,7 +478,7 @@
       var el = document.getElementById("sapa-boot-status");
       if (el) {
         el.style.display = "block";
-        el.innerHTML = msg;
+        el.textContent = String(msg || "");
       }
     };
     window.addEventListener("error", function (e) {
@@ -489,6 +492,6 @@
       }
     });
   </script>
-  <script type="module" src="/src/main.js?v=20261217" onerror="window.__sapaShowBootError('File <b>/src/main.js</b> tidak ditemukan (404). Pastikan seluruh folder <b>src/</b> ikut di-upload ke GitHub bersama <b>index.html</b>.')"></script>
+  <script type="module" src="/src/main.js?v=20261217" onerror="window.__sapaShowBootError('File /src/main.js tidak ditemukan (404). Pastikan seluruh folder src/ ikut di-upload ke GitHub bersama index.html.')"></script>
 </body>
 </html>

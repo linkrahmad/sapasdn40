@@ -3,6 +3,7 @@ import { escapeHtml, showToast } from "../utils/formatters.js";
 import { isAdminUser } from "../utils/permissions.js";
 import {
   BACKUP_MODULES,
+  MAX_RESTORE_FILE_BYTES,
   getLiveBackupModuleCounts,
   buildBackupPayload,
   downloadJsonFile,
@@ -507,6 +508,10 @@ export function bindBackupRestoreEvents() {
   });
 
   const runBackup = async (keys, modeType) => {
+    if (!isAdminUser(state.session?.profile)) {
+      showToast("Akses ditolak: fitur Backup hanya untuk Administrator Sekolah.", "error");
+      return;
+    }
     if (br.isBusy) return;
     br.isBusy = true;
     triggerRender();
@@ -556,8 +561,26 @@ export function bindBackupRestoreEvents() {
   });
 
   document.getElementById("input-restore-file")?.addEventListener("change", async (e) => {
+    if (!isAdminUser(state.session?.profile)) {
+      showToast("Akses ditolak: fitur Restore hanya untuk Administrator Sekolah.", "error");
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!/\.json$/i.test(file.name || "") || (file.type && !/json|text\/plain/i.test(file.type))) {
+      br.restorePreview = null;
+      br.restoreError = "Format file tidak valid. Harap pilih file backup berekstensi .json.";
+      showToast(br.restoreError, "error");
+      triggerRender();
+      return;
+    }
+    if (file.size > MAX_RESTORE_FILE_BYTES) {
+      br.restorePreview = null;
+      br.restoreError = "Ukuran file backup melebihi batas maksimal 25 MB.";
+      showToast(br.restoreError, "error");
+      triggerRender();
+      return;
+    }
     br.restoreError = "";
     br.lastRestoreReport = null;
     try {

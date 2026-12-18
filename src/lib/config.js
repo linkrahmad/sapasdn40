@@ -6,6 +6,13 @@ export const SUPABASE_ANON_KEY = "sb_publishable_T5hn_QtLKylgEOgW-8P43w_HAG30E16
 
 export const STORAGE_PREFIX = "sapa_sdn40_";
 export const CHANNEL_PREFIX = "sapa-sdn40-";
+export const APP_BASE_PATH = "/";
+
+export function appAssetUrl(relativePath) {
+  const base = APP_BASE_PATH.endsWith("/") ? APP_BASE_PATH : `${APP_BASE_PATH}/`;
+  const clean = String(relativePath || "").replace(/^\/+/, "");
+  return `${base}${clean}`;
+}
 
 export function storageKey(suffix) {
   return `${STORAGE_PREFIX}${String(suffix || "")}`;

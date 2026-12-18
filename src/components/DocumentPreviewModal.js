@@ -1,5 +1,5 @@
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, formatIndonesianFullDate, formatScoreNumber, showToast, formatSemesterDisplayLabel } from "../utils/formatters.js";
+import { escapeHtml, formatIndonesianFullDate, formatScoreNumber, showToast, formatSemesterDisplayLabel, sanitizeRichHtml, sanitizeUrl } from "../utils/formatters.js";
 import { getResolvedPrintSignatureContext } from "../services/printIdentityService.js";
 import {
   exportTableToPdf,
@@ -196,7 +196,7 @@ export function buildDocumentPreviewSheetHtml() {
         <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:12px;">
           ${students
             .map((s) => {
-              const foto = String(s.foto_url || "").trim();
+              const foto = sanitizeUrl(s.foto_url);
               const initial = String(s.nama_lengkap || "M").trim().charAt(0).toUpperCase();
               return `
             <div class="doc-question-item" style="border:1.5px solid #0f172a; padding:10px; border-radius:6px; font-size:9pt; break-inside:avoid; page-break-inside:avoid;">
@@ -280,7 +280,7 @@ export function buildDocumentPreviewSheetHtml() {
                     ${["A", "B", "C", "D"]
                       .map((o) => {
                         const t = q[`opsi_${o.toLowerCase()}`];
-                        const img = q[`opsi_img_${o.toLowerCase()}`];
+                        const img = sanitizeUrl(q[`opsi_img_${o.toLowerCase()}`]);
                         if (!t && !img) return "";
                         return `
                           <tr>
@@ -352,16 +352,16 @@ export function buildDocumentPreviewSheetHtml() {
                   ${
                     q.stimulus_bacaan || q.stimulus_img_url
                       ? `<div style="padding:7px 10px; border:1px solid #94a3b8; background:#f8fafc; margin-bottom:6px; font-size:9.5pt;">
-                          ${q.stimulus_bacaan ? `<div>${q.stimulus_bacaan}</div>` : ""}
-                          ${q.stimulus_img_url ? `<img src="${escapeHtml(q.stimulus_img_url)}" style="max-height:130px; margin-top:4px;" />` : ""}
+                          ${q.stimulus_bacaan ? `<div>${sanitizeRichHtml(q.stimulus_bacaan)}</div>` : ""}
+                          ${sanitizeUrl(q.stimulus_img_url) ? `<img src="${escapeHtml(sanitizeUrl(q.stimulus_img_url))}" style="max-height:130px; margin-top:4px;" />` : ""}
                         </div>`
                       : ""
                   }
                   <div style="display:flex; gap:6px; align-items:flex-start;">
                     <span style="font-weight:bold; min-width:20px;">${idx + 1}.</span>
-                    <div style="flex:1;">${q.pertanyaan || ""}</div>
+                    <div style="flex:1;">${sanitizeRichHtml(q.pertanyaan || "")}</div>
                   </div>
-                  ${q.gambar_url ? `<div style="margin-left:26px;"><img src="${escapeHtml(q.gambar_url)}" style="max-height:130px; margin:5px 0;" /></div>` : ""}
+                  ${sanitizeUrl(q.gambar_url) ? `<div style="margin-left:26px;"><img src="${escapeHtml(sanitizeUrl(q.gambar_url))}" style="max-height:130px; margin:5px 0;" /></div>` : ""}
                   ${optionsHtml}
                   ${
                     showKeys

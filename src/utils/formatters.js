@@ -327,3 +327,112 @@ export function formatSemesterDisplayLabel(val) {
   if (key === "2") return "2 (Genap)";
   return String(val || "").trim() || "Semua Semester";
 }
+
+/**
+ * Validasi URL gambar/dokumen/tautan: hanya mengizinkan https:, http:, blob:, atau data:image/(jpeg|png|webp);base64,
+ */
+export function sanitizeUrl(rawUrl, { allowBlob = true } = {}) {
+  const raw = String(rawUrl ?? "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (allowBlob && /^blob:/i.test(raw)) return raw;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[a-z0-9+/=]+$/i.test(raw)) return raw;
+  return "";
+}
+
+const SAFE_RICH_HTML_TAGS = new Set([
+  "p", "br", "b", "strong", "i", "em", "u", "s", "strike", "sub", "sup",
+  "ul", "ol", "li", "blockquote", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6",
+  "table", "thead", "tbody", "tfoot", "tr", "th", "td", "div", "span", "img", "a"
+]);
+
+const FORBIDDEN_RICH_HTML_TAGS = new Set([
+  "script", "iframe", "object", "embed", "svg", "math", "form", "input", "button",
+  "textarea", "select", "option", "meta", "link", "base", "style", "noscript", "template"
+]);
+
+/**
+ * Sanitasi HTML rich-text (stimulus/pertanyaan) menggunakan DOMParser dengan whitelist tag & atribut aman.
+ */
+export function sanitizeRichHtml(rawHtml) {
+  const str = String(rawHtml ?? "");
+  if (!str.trim()) return "";
+  if (typeof DOMParser === "undefined") return escapeHtml(str);
+
+  try {
+    const doc = new DOMParser().parseFromString(str, "text/html");
+    const cleanNode = (node) => {
+      const children = Array.from(node.childNodes || []);
+      for (const child of children) {
+        if (child.nodeType === 8) {
+          child.remove();
+          continue;
+        }
+        if (child.nodeType !== 1) continue;
+        const tag = child.tagName.toLowerCase();
+        if (FORBIDDEN_RICH_HTML_TAGS.has(tag)) {
+          child.remove();
+          continue;
+        }
+        if (!SAFE_RICH_HTML_TAGS.has(tag)) {
+          cleanNode(child);
+          const frag = doc.createDocumentFragment();
+          while (child.firstChild) frag.appendChild(child.firstChild);
+          child.replaceWith(frag);
+          continue;
+        }
+
+        const attrs = Array.from(child.attributes || []);
+        for (const attr of attrs) {
+          const name = attr.name.toLowerCase();
+          const val = attr.value;
+          if (name.startsWith("on") || name === "srcdoc" || name === "formaction") {
+            child.removeAttribute(attr.name);
+            continue;
+          }
+          if (name === "href") {
+            const safeHref = sanitizeUrl(val, { allowBlob: false });
+            if (!safeHref) {
+              child.removeAttribute("href");
+            } else {
+              child.setAttribute("href", safeHref);
+              child.setAttribute("rel", "noopener noreferrer");
+            }
+            continue;
+          }
+          if (name === "src") {
+            const safeSrc = sanitizeUrl(val);
+            if (!safeSrc) child.removeAttribute("src");
+            else child.setAttribute("src", safeSrc);
+            continue;
+          }
+          if (name === "style") {
+            if (/(expression\s*\(|url\s*\(|javascript:|vbscript:|-moz-binding|behavior\s*:)/i.test(val)) {
+              child.removeAttribute("style");
+            } else {
+              const safeProps = val
+                .split(";")
+                .map((s) => s.trim())
+                .filter((s) => /^(color|background-color|text-align|font-weight|font-style|text-decoration|vertical-align)\s*:/i.test(s));
+              if (safeProps.length) child.setAttribute("style", safeProps.join("; "));
+              else child.removeAttribute("style");
+            }
+            continue;
+          }
+          if (
+            !["alt", "title", "colspan", "rowspan", "align", "target"].includes(name)
+          ) {
+            child.removeAttribute(attr.name);
+          } else if (name === "target" && val === "_blank") {
+            child.setAttribute("rel", "noopener noreferrer");
+          }
+        }
+        cleanNode(child);
+      }
+    };
+    cleanNode(doc.body);
+    return doc.body.innerHTML;
+  } catch (_) {
+    return escapeHtml(str);
+  }
+}

@@ -66,6 +66,8 @@ export const state = {
   _postExamThanksModal: { open: false, title: "", mapel: "", isAutoTimeout: false },
   _submitConfirmOpen: false,
   _authAlertModal: { open: false, title: "", message: "" },
+  questionTemplateMenuOpen: false,
+  questionImportReport: null,
 
   data: {
     classes: [],

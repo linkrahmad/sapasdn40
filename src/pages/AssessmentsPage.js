@@ -11,10 +11,13 @@ import {
   toLocalDateTimeInputValue,
   formatScheduleShortId,
   getSubjectColorTheme,
-  matchesSemesterFilter
+  matchesSemesterFilter,
+  sanitizeRichHtml,
+  sanitizeUrl
 } from "../utils/formatters.js";
 import { getAllowedClasses, getAllowedSubjects, getAllowedAssessmentsForStaff, getSubjectShortLabel } from "../utils/permissions.js";
 import { parseStructuredOptions } from "../utils/scoring.js";
+import { downloadQuestionTemplate, parseImportedQuestionsFile } from "../utils/questionImport.js";
 import { getClassKktpConfig } from "../utils/sasRekap.js";
 import { fetchAllData } from "../services/dataService.js";
 import { uploadImageToStorage } from "../services/imageService.js";
@@ -340,14 +343,44 @@ function renderAssessmentDetailWorkspacePage() {
               <i data-lucide="divide-circle" class="w-4 h-4"></i>
               <span>Bagi Rata 100 Poin</span>
             </button>
-            <button type="button" id="btn-download-q-template" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5">
-              <i data-lucide="file-down" class="w-4 h-4"></i>
-              <span>Template Excel</span>
-            </button>
+            <div class="relative inline-block" id="wrap-q-template-menu">
+              <button type="button" id="btn-toggle-q-template-menu" aria-expanded="${state.questionTemplateMenuOpen ? "true" : "false"}" aria-haspopup="menu"
+                class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/80 text-xs font-bold inline-flex items-center gap-1.5 transition">
+                <i data-lucide="file-down" class="w-4 h-4"></i>
+                <span>Pilih Template</span>
+                <i data-lucide="chevron-down" class="w-3.5 h-3.5 transition-transform duration-150 ${state.questionTemplateMenuOpen ? "rotate-180" : ""}"></i>
+              </button>
+              ${
+                state.questionTemplateMenuOpen
+                  ? `<div role="menu" class="sapa-template-popover absolute right-0 sm:left-0 sm:right-auto mt-1.5 w-60 rounded-2xl bg-white border border-slate-200 shadow-xl p-1.5 z-50 space-y-1">
+                      <button type="button" role="menuitem" data-download-q-template="xlsx"
+                        class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-50 text-slate-800 text-xs font-semibold flex items-center gap-2.5 transition">
+                        <span class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                        </span>
+                        <span class="min-w-0">
+                          <span class="block font-bold">Template Excel (.xlsx)</span>
+                          <span class="block text-[10px] text-slate-500">Workbook resmi 4 sheet</span>
+                        </span>
+                      </button>
+                      <button type="button" role="menuitem" data-download-q-template="docx"
+                        class="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 text-slate-800 text-xs font-semibold flex items-center gap-2.5 transition">
+                        <span class="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                          <i data-lucide="file-text" class="w-4 h-4"></i>
+                        </span>
+                        <span class="min-w-0">
+                          <span class="block font-bold">Template Word (.docx)</span>
+                          <span class="block text-[10px] text-slate-500">Kartu soal terstruktur (.docx)</span>
+                        </span>
+                      </button>
+                    </div>`
+                  : ""
+              }
+            </div>
             <label class="cursor-pointer px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold inline-flex items-center gap-1.5">
               <i data-lucide="upload" class="w-4 h-4"></i>
-              <span>Impor Excel</span>
-              <input type="file" id="input-import-questions-excel" accept=".xlsx,.xls" class="hidden" />
+              <span>Impor Soal</span>
+              <input type="file" id="input-import-questions-excel" accept=".xlsx,.xls,.docx" class="hidden" />
             </label>
             <button type="button" id="btn-export-q-excel" class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5">
               <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
@@ -365,11 +398,60 @@ function renderAssessmentDetailWorkspacePage() {
         </div>
       </div>
 
+      ${
+        state.questionImportReport && String(state.questionImportReport.assessmentId) === String(asm.id)
+          ? (() => {
+              const rep = state.questionImportReport;
+              const rej = Array.isArray(rep.rejected) ? rep.rejected : [];
+              const hasRej = rej.length > 0;
+              return `
+                <div class="rounded-2xl border ${
+                  hasRej ? "border-amber-300 bg-amber-50/70" : "border-emerald-300 bg-emerald-50/70"
+                } p-4 space-y-2.5 shadow-2xs">
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="flex items-start gap-2.5">
+                      <div class="w-8 h-8 rounded-xl ${
+                        hasRej ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-700"
+                      } flex items-center justify-center shrink-0 mt-0.5">
+                        <i data-lucide="${hasRej ? "alert-circle" : "check-circle-2"}" class="w-4 h-4"></i>
+                      </div>
+                      <div class="text-xs space-y-1">
+                        <div class="font-extrabold text-slate-900">
+                          Ringkasan Impor Soal (${escapeHtml(rep.fileName)})
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                          <span class="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold">${rep.importedCount} Soal Berhasil Diimpor</span>
+                          <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">${rep.skippedEmpty} Baris/Kartu Kosong Dilewati</span>
+                          ${hasRej ? `<span class="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-bold">${rej.length} Ditolak</span>` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <button type="button" id="btn-close-q-import-report" title="Tutup ringkasan"
+                      class="p-1.5 rounded-lg hover:bg-slate-200/70 text-slate-600">
+                      <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                  ${
+                    hasRej
+                      ? `<div class="rounded-xl bg-white border border-amber-200/90 p-3 space-y-1 max-h-44 overflow-y-auto text-xs">
+                          <div class="font-bold text-rose-700">Daftar baris/kartu yang ditolak:</div>
+                          <ul class="list-disc pl-5 space-y-0.5 text-slate-700">
+                            ${rej.map((item) => `<li><strong>${escapeHtml(item.ref)}</strong>: ${escapeHtml(item.reason)}</li>`).join("")}
+                          </ul>
+                        </div>`
+                      : ""
+                  }
+                </div>
+              `;
+            })()
+          : ""
+      }
+
       <div class="space-y-3">
         ${
           questions.length === 0
             ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-400">
-                Belum ada butir soal pada paket ini. Klik <strong>Tambah Soal</strong> atau <strong>Impor Excel</strong>.
+                Belum ada butir soal pada paket ini. Klik <strong>Tambah Soal</strong> atau <strong>Impor Soal</strong> (.xlsx / .docx).
               </div>`
             : questions
                 .map((q, idx) => {
@@ -399,13 +481,13 @@ function renderAssessmentDetailWorkspacePage() {
                         if (!hasStimText && !hasStimImg) return "";
                         return `<div class="p-3 rounded-xl bg-blue-50/60 border border-blue-100 text-xs text-slate-700 space-y-2">
                           <div class="font-bold text-blue-900">Stimulus / Bacaan:</div>
-                          ${hasStimText ? `<div class="prose prose-sm max-w-none sapa-stimulus-rich-text">${q.stimulus_bacaan}</div>` : ""}
-                          ${hasStimImg ? `<img src="${escapeHtml(q.stimulus_img_url)}" class="max-h-40 rounded-lg border border-slate-200" />` : ""}
+                          ${hasStimText ? `<div class="prose prose-sm max-w-none sapa-stimulus-rich-text">${sanitizeRichHtml(q.stimulus_bacaan)}</div>` : ""}
+                          ${hasStimImg && sanitizeUrl(q.stimulus_img_url) ? `<img src="${escapeHtml(sanitizeUrl(q.stimulus_img_url))}" class="max-h-40 rounded-lg border border-slate-200" />` : ""}
                         </div>`;
                       })()}
 
-                      <div class="text-sm text-slate-900 leading-relaxed sapa-question-rich-text">${q.pertanyaan || ""}</div>
-                      ${q.gambar_url ? `<img src="${escapeHtml(q.gambar_url)}" class="max-h-48 rounded-xl border border-slate-200" />` : ""}
+                      <div class="text-sm text-slate-900 leading-relaxed sapa-question-rich-text">${sanitizeRichHtml(q.pertanyaan || "")}</div>
+                      ${sanitizeUrl(q.gambar_url) ? `<img src="${escapeHtml(sanitizeUrl(q.gambar_url))}" class="max-h-48 rounded-xl border border-slate-200" />` : ""}
 
                       ${
                         q.tipe === "PG" || q.tipe === "PGK"
@@ -413,7 +495,7 @@ function renderAssessmentDetailWorkspacePage() {
                               ${["A", "B", "C", "D"]
                                 .map((opt) => {
                                   const txt = q[`opsi_${opt.toLowerCase()}`];
-                                  const img = q[`opsi_img_${opt.toLowerCase()}`];
+                                  const img = sanitizeUrl(q[`opsi_img_${opt.toLowerCase()}`]);
                                   const keys = String(q.kunci_jawaban || "").split(",").map((k) => k.trim().toUpperCase());
                                   const isKey = keys.includes(opt);
                                   if (!txt && !img) return "";
@@ -689,11 +771,11 @@ function renderQuestionFullPageEditor(asm, questions) {
             }
 
             ${renderRichTextToolbar("rte-q-stimulus")}
-            <div id="rte-q-stimulus" contenteditable="true" class="sapa-rte-editor !min-h-[105px]">${qm.stimulusBacaan || ""}</div>
+            <div id="rte-q-stimulus" contenteditable="true" class="sapa-rte-editor !min-h-[105px]">${sanitizeRichHtml(qm.stimulusBacaan || "")}</div>
             ${
-              qm.stimulusImgUrl
+              sanitizeUrl(qm.stimulusImgUrl)
                 ? `<div class="flex items-center gap-3 pt-1">
-                    <img src="${escapeHtml(qm.stimulusImgUrl)}" class="max-h-36 rounded-xl border border-slate-200" />
+                    <img src="${escapeHtml(sanitizeUrl(qm.stimulusImgUrl))}" class="max-h-36 rounded-xl border border-slate-200" />
                     <button type="button" id="btn-remove-stimulus-img" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-bold">Hapus Gambar</button>
                   </div>`
                 : ""
@@ -711,11 +793,11 @@ function renderQuestionFullPageEditor(asm, questions) {
               </label>
             </div>
             ${renderRichTextToolbar("rte-q-pertanyaan")}
-            <div id="rte-q-pertanyaan" contenteditable="true" class="sapa-rte-editor !min-h-[140px]">${qm.pertanyaan || ""}</div>
+            <div id="rte-q-pertanyaan" contenteditable="true" class="sapa-rte-editor !min-h-[140px]">${sanitizeRichHtml(qm.pertanyaan || "")}</div>
             ${
-              qm.uploadedImageUrl || qm.gambarUrl
+              sanitizeUrl(qm.uploadedImageUrl || qm.gambarUrl)
                 ? `<div class="mt-2 flex items-center gap-3">
-                    <img src="${escapeHtml(qm.uploadedImageUrl || qm.gambarUrl)}" class="max-h-40 rounded-xl border border-slate-200" />
+                    <img src="${escapeHtml(sanitizeUrl(qm.uploadedImageUrl || qm.gambarUrl))}" class="max-h-40 rounded-xl border border-slate-200" />
                     <button type="button" id="btn-remove-q-img" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-bold">Hapus Gambar Soal</button>
                   </div>`
                 : ""
@@ -900,14 +982,14 @@ function renderQuestionFullPageEditor(asm, questions) {
                 <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${qBadge.cls}">${qBadge.label}</span>
               </div>
               ${
-                hasMeaningfulHtmlContent(qm.stimulusBacaan) || qm.stimulusImgUrl
+                hasMeaningfulHtmlContent(qm.stimulusBacaan) || sanitizeUrl(qm.stimulusImgUrl)
                   ? `<div class="p-2 rounded-lg bg-blue-50/70 border border-blue-200/70 text-[11px] text-slate-700 line-clamp-3">
-                      ${hasMeaningfulHtmlContent(qm.stimulusBacaan) ? qm.stimulusBacaan : "(Gambar Stimulus Terpasang)"}
+                      ${hasMeaningfulHtmlContent(qm.stimulusBacaan) ? sanitizeRichHtml(qm.stimulusBacaan) : "(Gambar Stimulus Terpasang)"}
                     </div>`
                   : ""
               }
               <div class="text-slate-800 leading-relaxed line-clamp-4">
-                ${hasMeaningfulHtmlContent(qm.pertanyaan) ? qm.pertanyaan : `<span class="text-slate-400 italic">Tulis pertanyaan di sebelah kiri...</span>`}
+                ${hasMeaningfulHtmlContent(qm.pertanyaan) ? sanitizeRichHtml(qm.pertanyaan) : `<span class="text-slate-400 italic">Tulis pertanyaan di sebelah kiri...</span>`}
               </div>
             </div>
           </div>
@@ -1162,11 +1244,15 @@ export function bindAssessmentsEvents() {
     btn.addEventListener("click", () => {
       state.filters.selectedAssessmentId = btn.getAttribute("data-open-asm-detail");
       state.filters.assessmentViewMode = "detail";
+      state.questionTemplateMenuOpen = false;
+      state.questionImportReport = null;
       triggerRender();
     });
   });
   document.getElementById("btn-back-asm-list")?.addEventListener("click", () => {
     state.filters.assessmentViewMode = "list";
+    state.questionTemplateMenuOpen = false;
+    state.questionImportReport = null;
     triggerRender();
   });
 
@@ -1211,125 +1297,112 @@ export function bindAssessmentsEvents() {
     }
   });
 
-  // Template, Impor & Ekspor Excel Soal
-  document.getElementById("btn-download-q-template")?.addEventListener("click", () => {
-    if (!window.XLSX) return;
-    const aoa = [
-      [
-        "Tipe (PG/PGK/BS/ISIAN/JODOH)",
-        "Stimulus / Teks Bacaan (Opsional)",
-        "Pertanyaan",
-        "Opsi A / Pernyataan BS (||) / Kiri Jodoh (||)",
-        "Opsi B / Kanan Jodoh (||)",
-        "Opsi C",
-        "Opsi D",
-        "Kunci Jawaban",
-        "Poin"
-      ],
-      ["PG", "Bacalah teks berikut! Kota Banda Aceh dikenal sebagai Serambi Mekkah.", "Berdasarkan teks di atas, julukan Kota Banda Aceh adalah...", "Kota Pahlawan", "Serambi Mekkah", "Kota Hujan", "Kota Pelajar", "B", 2],
-      ["PG", "", "Hasil dari 12 + 8 adalah...", "18", "20", "22", "24", "B", 2],
-      ["PGK", "", "Pilih bilangan prima di bawah ini:", "2", "4", "5", "9", "A,C", 4],
-      ["BS", "", "Perhatikan pernyataan berikut:", "Jakarta adalah ibu kota Indonesia || Gunung Kerinci berada di Pulau Jawa", "", "", "", "B || S", 2],
-      ["ISIAN", "", "Ibu kota Provinsi Aceh adalah...", "", "", "", "", "Banda Aceh|Kota Banda Aceh", 2],
-      ["JODOH", "", "Jodohkan provinsi dan ibu kotanya:", "Aceh || Sumatera Utara", "Banda Aceh || Medan", "", "", "OK", 4]
-    ];
-    const ws = window.XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [
-      { wch: 24 },
-      { wch: 38 },
-      { wch: 42 },
-      { wch: 36 },
-      { wch: 28 },
-      { wch: 18 },
-      { wch: 18 },
-      { wch: 22 },
-      { wch: 8 }
-    ];
+  // Pemilih Template (.xlsx / .docx), Impor Soal (.xlsx/.xls/.docx) & Ekspor Excel
+  document.getElementById("btn-toggle-q-template-menu")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    state.questionTemplateMenuOpen = !state.questionTemplateMenuOpen;
+    triggerRender();
+  });
 
-    const guideAoa = [
-      ["PETUNJUK PENGISIAN TEMPLATE BANK SOAL SAPA", ""],
-      ["Kolom", "Keterangan & Aturan Pengisian"],
-      ["Tipe", "Isi salah satu: PG (Pilihan Ganda), PGK (PG Kompleks), BS (Benar/Salah), ISIAN (Isian Singkat), JODOH (Menjodohkan)."],
-      ["Stimulus / Teks Bacaan", "Opsional. Isi teks bacaan jika soal memiliki wacana/stimulus. Soal berstimulus tidak akan diacak urutannya saat ujian."],
-      ["Pertanyaan", "Wajib diisi. Tuliskan kalimat pertanyaan dengan jelas."],
-      ["Opsi A - D", "Untuk PG/PGK: isi masing-masing opsi A, B, C, D. Untuk BS: pisahkan beberapa pernyataan dengan tanda || . Untuk JODOH: isi item kiri di Opsi A dan pasangan kanan di Opsi B, masing-masing dipisah || ."],
-      ["Kunci Jawaban", "PG: A/B/C/D | PGK: A,C | BS: B || S | ISIAN: jawaban1|jawaban2 | JODOH: OK"],
-      ["Poin", "Bobot poin soal (misal 2 atau 4). Setelah impor, Anda juga bisa menekan tombol 'Bagi Rata 100 Poin' di halaman Kelola Soal."]
-    ];
-    const wsGuide = window.XLSX.utils.aoa_to_sheet(guideAoa);
-    wsGuide["!cols"] = [{ wch: 26 }, { wch: 85 }];
+  if (window.__sapaCloseTemplateMenuHandler) {
+    document.removeEventListener("click", window.__sapaCloseTemplateMenuHandler);
+  }
+  if (state.questionTemplateMenuOpen) {
+    window.__sapaCloseTemplateMenuHandler = (e) => {
+      const wrap = document.getElementById("wrap-q-template-menu");
+      if (wrap && !wrap.contains(e.target)) {
+        state.questionTemplateMenuOpen = false;
+        triggerRender();
+      }
+    };
+    document.addEventListener("click", window.__sapaCloseTemplateMenuHandler);
+  }
 
-    const wb = window.XLSX.utils.book_new();
-    window.XLSX.utils.book_append_sheet(wb, ws, "Template_Soal_SAPA");
-    window.XLSX.utils.book_append_sheet(wb, wsGuide, "Petunjuk_Pengisian");
-    window.XLSX.writeFile(wb, "Template_Bank_Soal_SAPA.xlsx");
+  document.querySelectorAll("[data-download-q-template]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const kind = btn.getAttribute("data-download-q-template");
+      state.questionTemplateMenuOpen = false;
+      triggerRender();
+      try {
+        const res = await downloadQuestionTemplate(kind);
+        showToast(
+          res.usedFallback
+            ? `Template ${res.fileName} berhasil dibuat (fallback).`
+            : `Mengunduh ${res.fileName}...`,
+          "success"
+        );
+      } catch (err) {
+        showToast(err?.message || "Gagal mengunduh template soal.", "error");
+      }
+    });
+  });
+
+  document.getElementById("btn-close-q-import-report")?.addEventListener("click", () => {
+    state.questionImportReport = null;
+    triggerRender();
   });
 
   document.getElementById("input-import-questions-excel")?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     const supabaseClient = getSupabaseClient();
     const asmId = state.filters.selectedAssessmentId;
-    if (!file || !window.XLSX || !supabaseClient || !asmId) return;
+    if (!file || !supabaseClient || !asmId) return;
 
-    const buf = await file.arrayBuffer();
-    const wb = window.XLSX.read(buf, { type: "array" });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1 });
-    const existingCount = state.data.questions.filter((q) => String(q.assessment_id) === String(asmId)).length;
-
-    const inserts = [];
-    rows.forEach((r, idx) => {
-      if (idx === 0 || !Array.isArray(r) || !r[2]) return;
-      const tipe = String(r[0] || "PG").trim().toUpperCase();
-      const stimulus = String(r[1] || "").trim();
-      const pertanyaan = String(r[2] || "").trim();
-      const colA = String(r[3] || "").trim();
-      const colB = String(r[4] || "").trim();
-      const colC = String(r[5] || "").trim();
-      const colD = String(r[6] || "").trim();
-      const kunci = String(r[7] || "").trim();
-      const poin = Number(r[8] || 2);
-
-      const opsiJson = {};
-      if (tipe === "BS" && colA.includes("||")) {
-        const stList = colA.split("||").map((s) => s.trim());
-        const keyList = kunci.split("||").map((s) => s.trim().toUpperCase());
-        opsiJson.bsItems = stList.map((p, i) => ({ pernyataan: p, kunci: keyList[i] || "B" }));
-      } else if (tipe === "JODOH") {
-        const lefts = colA.split("||").map((s) => s.trim());
-        const rights = colB.split("||").map((s) => s.trim());
-        opsiJson.jodohItems = lefts.map((kiri, i) => ({ kiri, kanan: rights[i] || "" }));
-      }
-
-      inserts.push({
-        assessment_id: asmId,
-        urutan: existingCount + inserts.length + 1,
-        tipe,
-        stimulus_bacaan: stimulus,
-        pertanyaan,
-        opsi_a: colA,
-        opsi_b: colB,
-        opsi_c: colC,
-        opsi_d: colD,
-        opsi_json: opsiJson,
-        kunci_jawaban: kunci,
-        poin
+    try {
+      const existingQs = state.data.questions.filter((q) => String(q.assessment_id) === String(asmId));
+      const parsed = await parseImportedQuestionsFile(file, {
+        assessmentId: asmId,
+        existingQuestions: existingQs
       });
-    });
 
-    if (inserts.length > 0) {
-      let { error } = await supabaseClient.from("questions").insert(inserts);
-      if (error && /opsi_json/i.test(String(error.message || ""))) {
-        inserts.forEach((x) => delete x.opsi_json);
-        const retry = await supabaseClient.from("questions").insert(inserts);
-        error = retry.error;
+      const inserts = parsed.validRecords.map((rec, idx) => ({
+        ...rec,
+        urutan: existingQs.length + idx + 1
+      }));
+
+      if (inserts.length > 0) {
+        let { error } = await supabaseClient.from("questions").insert(inserts);
+        if (error && /(opsi_json|stimulus_group)/i.test(String(error.message || ""))) {
+          inserts.forEach((x) => {
+            delete x.opsi_json;
+            delete x.stimulus_group;
+          });
+          const retry = await supabaseClient.from("questions").insert(inserts);
+          error = retry.error;
+        }
+        if (error) {
+          showToast("Gagal impor soal: " + error.message, "error");
+          return;
+        }
       }
-      if (error) {
-        showToast("Gagal impor soal: " + error.message, "error");
-        return;
+
+      state.questionImportReport = {
+        assessmentId: asmId,
+        fileName: file.name,
+        sourceType: parsed.sourceType,
+        importedCount: inserts.length,
+        skippedEmpty: parsed.skippedEmpty,
+        rejected: parsed.rejected
+      };
+
+      if (inserts.length > 0) {
+        await fetchAllData(false);
+        showToast(
+          `${inserts.length} butir soal berhasil diimpor${parsed.rejected.length ? ` (${parsed.rejected.length} ditolak)` : ""}.`,
+          parsed.rejected.length ? "warning" : "success"
+        );
+      } else {
+        triggerRender();
+        showToast(
+          parsed.rejected.length > 0
+            ? `Tidak ada soal diimpor (${parsed.rejected.length} baris/kartu tidak valid).`
+            : "Tidak ada soal baru di dalam file (hanya baris/kartu kosong).",
+          "warning"
+        );
       }
-      await fetchAllData(false);
-      showToast(`${inserts.length} butir soal berhasil diimpor.`, "success");
+    } catch (err) {
+      showToast(err?.message || "Gagal memproses file impor soal.", "error");
     }
   });
 

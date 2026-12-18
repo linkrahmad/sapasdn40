@@ -1,7 +1,7 @@
 import { ADMIN_DOC_TYPES, ADMIN_DOC_STATUSES, QUESTION_IMAGES_BUCKET } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, showToast } from "../utils/formatters.js";
+import { escapeHtml, showToast, sanitizeUrl } from "../utils/formatters.js";
 import { isAdminUser, getAllowedClasses, getAllowedSubjects, getSubjectShortLabel } from "../utils/permissions.js";
 import { fetchAllData } from "../services/dataService.js";
 import { exportTeacherAdminExcel, exportTableToPdf, exportTableToDocx } from "../services/exportService.js";
@@ -118,8 +118,8 @@ export function renderTeacherAdminPage() {
                           </td>
                           <td class="text-right space-x-1 whitespace-nowrap">
                             ${
-                              d.file_url
-                                ? `<a href="${escapeHtml(d.file_url)}" target="_blank" rel="noopener" class="inline-block px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold">Lihat</a>`
+                              sanitizeUrl(d.file_url, { allowBlob: false })
+                                ? `<a href="${escapeHtml(sanitizeUrl(d.file_url, { allowBlob: false }))}" target="_blank" rel="noopener noreferrer" class="inline-block px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-semibold">Lihat</a>`
                                 : ""
                             }
                             <button type="button" data-edit-admdoc="${d.id}" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Edit</button>
