@@ -103,6 +103,7 @@ function renderApp() {
       case "rekap_other":
       case "rekap_sas":
       case "rekap_report":
+      case "rekap_ledger":
         mainContent = renderRekapPage();
         break;
       case "school_settings":
@@ -182,6 +183,7 @@ function renderApp() {
       case "rekap_other":
       case "rekap_sas":
       case "rekap_report":
+      case "rekap_ledger":
         bindRekapEvents();
         break;
       case "school_settings":
