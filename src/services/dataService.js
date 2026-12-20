@@ -146,7 +146,7 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
       isStudent
         ? supabaseClient
             .from("students")
-            .select("id,nama_lengkap,kelas,jenis_kelamin,foto_url,is_blocked,active_session_id,active_device_info,last_active_at")
+            .select("id,nama_lengkap,kelas,jenis_kelamin,nisn,nis,foto_url,is_blocked,active_session_id,active_device_info,last_active_at")
             .eq("id", state.session.student.id)
         : supabaseClient.from("students").select("*").order("nama_lengkap", { ascending: true }),
       isStudent
@@ -184,10 +184,25 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
       } catch (_) {}
     }
 
-    if (Array.isArray(stuRes.data)) {
-      state.data.students = stuRes.data;
-      if (isStudent && stuRes.data[0]) {
-        state.session.student = { ...state.session.student, ...stuRes.data[0] };
+    let studentRows = Array.isArray(stuRes.data) ? stuRes.data : null;
+    if (isStudent && stuRes.error && /(nisn|nis)/i.test(String(stuRes.error.message || ""))) {
+      const retryStu = await supabaseClient
+        .from("students")
+        .select("id,nama_lengkap,kelas,jenis_kelamin,foto_url,is_blocked,active_session_id,active_device_info,last_active_at")
+        .eq("id", state.session.student.id);
+      if (Array.isArray(retryStu.data)) studentRows = retryStu.data;
+    }
+
+    if (Array.isArray(studentRows)) {
+      state.data.students = studentRows;
+      if (isStudent && studentRows[0]) {
+        state.session.student = { ...state.session.student, ...studentRows[0] };
+        try {
+          localStorage.setItem(
+            storageKey("student_session_v1"),
+            JSON.stringify({ student: state.session.student, deviceSid: state.session.deviceSid })
+          );
+        } catch (_) {}
       }
     }
     if (!isStudent && Array.isArray(profRes.data)) state.data.profiles = profRes.data;

@@ -19,6 +19,13 @@ import { computeAssessmentScore, parseStructuredOptions } from "../utils/scoring
 import { fetchAllData } from "../services/dataService.js";
 import { logoutSession, forceStudentLogoutToLogin } from "../services/authService.js";
 import { syncBrowserUrl } from "../router/navigation.js";
+import {
+  extractStudentNis,
+  extractStudentNisn,
+  normalizeAssessmentCategoryKey,
+  normalizeMapelKey,
+  normalizeSemester
+} from "../utils/reportKeys.js";
 
 let examTimerIntervalId = null;
 let examVisibilityHandler = null;
@@ -864,40 +871,228 @@ export function renderStudentPortalPage() {
   const kelasClean = String(stu.kelas || "").replace(/^kelas\s+/i, "").trim();
   const jkLabel = String(stu.jenis_kelamin || "L").toUpperCase() === "P" ? "Perempuan" : "Laki-laki";
   const initials = getProfileInitials(stu.nama_lengkap);
+  const nisnVal = extractStudentNisn(stu);
+  const nisVal = extractStudentNis(stu);
+  const subjectsMaster = Array.isArray(state.data.subjects) ? state.data.subjects : [];
 
-  const myAssessments = state.data.assessments
+  const allMyAssessments = (state.data.assessments || []).filter((a) => {
+    if (!a.is_active) return false;
+    const target = String(a.kelas_target || "Semua Kelas").trim();
+    if (target.toLowerCase() === "semua kelas") return true;
+    return target.split(",").map((s) => s.trim()).includes(stu.kelas);
+  });
+
+  // Susun daftar mapel dinamis berbasis kode kanonik dari master Data Mata Pelajaran (+ mapel di paket aktif)
+  const mapelOptionMap = new Map();
+  subjectsMaster.forEach((s) => {
+    const info = normalizeMapelKey(s, subjectsMaster);
+    if (!info.key || mapelOptionMap.has(info.key)) return;
+    mapelOptionMap.set(info.key, { key: info.key, code: info.code || info.key, name: s.nama_mapel || info.name });
+  });
+  allMyAssessments.forEach((a) => {
+    const info = normalizeMapelKey(a.mata_pelajaran, subjectsMaster);
+    if (!info.key || mapelOptionMap.has(info.key)) return;
+    mapelOptionMap.set(info.key, { key: info.key, code: info.code || info.key, name: a.mata_pelajaran || info.name });
+  });
+  const mapelOptions = Array.from(mapelOptionMap.values());
+
+  const fMapel = state.filters.portalMapel || "ALL";
+  const fSem = state.filters.portalSemester || "ALL";
+  const fJenis = state.filters.portalJenis || "ALL";
+  const hasActiveFilter = fMapel !== "ALL" || fSem !== "ALL" || fJenis !== "ALL";
+
+  const sortByPortalPriority = (a, b) => {
+    const getPriority = (asmObj) => {
+      const ses = (state.data.exam_sessions || []).find(
+        (s) => String(s.assessment_id) === String(asmObj.id) && String(s.student_id) === String(stu.id)
+      );
+      const st = ses?.status || "belum";
+      if (st === "berlangsung") return 0;
+      if (st === "belum") return 1;
+      if (st === "terkunci_pelanggaran") return 2;
+      return 3;
+    };
+    return getPriority(a) - getPriority(b);
+  };
+
+  const myAssessments = allMyAssessments
     .filter((a) => {
-      if (!a.is_active) return false;
-      const target = String(a.kelas_target || "Semua Kelas").trim();
-      if (target.toLowerCase() === "semua kelas") return true;
-      return target.split(",").map((s) => s.trim()).includes(stu.kelas);
+      if (fMapel !== "ALL") {
+        const info = normalizeMapelKey(a.mata_pelajaran, subjectsMaster);
+        if (info.key !== fMapel) return false;
+      }
+      if (fSem !== "ALL") {
+        if (normalizeSemester(a.semester) !== fSem) return false;
+      }
+      if (fJenis !== "ALL") {
+        if (normalizeAssessmentCategoryKey(a.jenis_sumatif) !== fJenis) return false;
+      }
+      return true;
     })
-    .sort((a, b) => {
-      const getPriority = (asmObj) => {
-        const ses = state.data.exam_sessions.find(
-          (s) => String(s.assessment_id) === String(asmObj.id) && String(s.student_id) === String(stu.id)
-        );
-        const st = ses?.status || "belum";
-        if (st === "berlangsung") return 0;
-        if (st === "belum") return 1;
-        if (st === "terkunci_pelanggaran") return 2;
-        return 3;
-      };
-      return getPriority(a) - getPriority(b);
-    });
+    .sort(sortByPortalPriority);
 
-  const ongoingCount = myAssessments.filter((a) =>
-    state.data.exam_sessions.some((s) => String(s.assessment_id) === String(a.id) && String(s.student_id) === String(stu.id) && s.status === "berlangsung")
-  ).length;
-  const doneCount = myAssessments.filter((a) =>
-    state.data.exam_sessions.some((s) => String(s.assessment_id) === String(a.id) && String(s.student_id) === String(stu.id) && s.status === "selesai")
-  ).length;
+  const countStatus = (list, targetStatus) =>
+    list.filter((a) =>
+      (state.data.exam_sessions || []).some(
+        (s) => String(s.assessment_id) === String(a.id) && String(s.student_id) === String(stu.id) && s.status === targetStatus
+      )
+    ).length;
+
+  const ongoingCount = countStatus(myAssessments, "berlangsung");
+  const doneCount = countStatus(myAssessments, "selesai");
+  const totalOngoingCount = countStatus(allMyAssessments, "berlangsung");
+  const totalDoneCount = countStatus(allMyAssessments, "selesai");
   const isFullscreenNow = typeof document !== "undefined" ? Boolean(document.fullscreenElement) : true;
+
+  const PORTAL_CATEGORIES = [
+    {
+      key: "SLM",
+      title: "Sumatif Lingkup Materi",
+      desc: "Penilaian harian/akhir lingkup materi pembelajaran.",
+      icon: "book-open",
+      blockCls: "sapa-portal-block-slm"
+    },
+    {
+      key: "STS",
+      title: "Sumatif Tengah Semester",
+      desc: "Evaluasi capaian pembelajaran tengah semester.",
+      icon: "calendar-clock",
+      blockCls: "sapa-portal-block-sts"
+    },
+    {
+      key: "SAS",
+      title: "Sumatif Akhir Semester",
+      desc: "Asesmen sumatif akhir semester seluruh materi.",
+      icon: "award",
+      blockCls: "sapa-portal-block-sas"
+    },
+    {
+      key: "TAMBAHAN",
+      title: "Asesmen Tambahan",
+      desc: "Program remedial, pengayaan, dan asesmen khusus.",
+      icon: "sparkles",
+      blockCls: "sapa-portal-block-tambahan"
+    }
+  ];
+
+  const categoriesToRender =
+    fJenis !== "ALL" ? PORTAL_CATEGORIES.filter((c) => c.key === fJenis) : PORTAL_CATEGORIES;
+
+  const renderAssessmentCard = (a, btnPrimaryCls) => {
+    const ses = (state.data.exam_sessions || []).find(
+      (s) => String(s.assessment_id) === String(a.id) && String(s.student_id) === String(stu.id)
+    );
+    const status = ses?.status || "belum";
+    const qCount = (state.data.questions || []).filter((q) => String(q.assessment_id) === String(a.id)).length;
+    const isOngoing = status === "berlangsung";
+    const timing = isOngoing ? resolveExamSessionTiming(stu.id, a, ses) : null;
+    const eff = getAssessmentEffectiveStatus(a);
+    const subjTheme = getSubjectColorTheme(a.mata_pelajaran);
+    const mapelInfo = normalizeMapelKey(a.mata_pelajaran, subjectsMaster);
+    const mapelShort = mapelInfo.code || a.mata_pelajaran || "-";
+    const semText = normalizeSemester(a.semester) === "GENAP" ? "Genap" : "Ganjil";
+    const isScheduledLocked = status !== "selesai" && eff.state === "scheduled";
+    const isScheduleExpired = status !== "selesai" && eff.state === "expired";
+
+    const statusBadge =
+      status === "selesai"
+        ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1">
+            <i data-lucide="check-circle-2" class="w-3 h-3"></i>
+            <span>Selesai</span>
+          </span>`
+        : status === "terkunci_pelanggaran"
+        ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 text-[10px] font-bold">Terkunci</span>`
+        : isScheduleExpired
+        ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 text-[10px] font-bold">Jadwal Berakhir</span>`
+        : isScheduledLocked
+        ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300 text-[10px] font-bold inline-flex items-center gap-1">
+            <i data-lucide="clock" class="w-3 h-3"></i>
+            <span>Terjadwal</span>
+          </span>`
+        : isOngoing
+        ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-300 text-[10px] font-bold inline-flex items-center gap-1">
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+            <span>Berlangsung</span>
+          </span>`
+        : `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-white/80 text-slate-700 border border-slate-200/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 text-[10px] font-bold">Aktif</span>`;
+
+    return `
+      <div class="sapa-portal-card-item bg-white/95 p-3.5 rounded-xl border border-slate-200/90 ${
+        isOngoing && !isScheduleExpired
+          ? "ring-2 ring-amber-400/70"
+          : status === "selesai"
+          ? "opacity-90"
+          : ""
+      } flex flex-col justify-between gap-3 shadow-2xs hover:shadow-md transition"
+        ${isScheduledLocked && eff.startMs ? `data-portal-open-at="${eff.startMs}"` : ""}
+        ${status !== "selesai" && status !== "terkunci_pelanggaran" && !isScheduleExpired && eff.endMs ? `data-portal-close-at="${eff.endMs}"` : ""}>
+        <div class="space-y-2">
+          <div class="flex items-start justify-between gap-1.5">
+            <span class="${subjTheme.badgeCls} inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-extrabold tracking-wide" title="${escapeHtml(a.mata_pelajaran)}">
+              <span class="${subjTheme.dotCls} w-1.5 h-1.5 rounded-full shrink-0"></span>
+              <span>${escapeHtml(mapelShort)}</span>
+            </span>
+            ${statusBadge}
+          </div>
+
+          <h4 class="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">${escapeHtml(a.judul)}</h4>
+
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+            <span>${qCount} Soal</span>
+            <span>&bull;</span>
+            <span>${a.durasi || 60} Menit</span>
+            <span>&bull;</span>
+            <span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-semibold">${escapeHtml(semText)}</span>
+          </div>
+
+          ${
+            eff.hasSchedule
+              ? `<div class="sapa-subj-chip px-2.5 py-1.5 rounded-lg border border-blue-200/70 text-[10px] text-blue-900 dark:text-blue-200 space-y-0.5">
+                  ${eff.startIso ? `<div>Buka: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
+                  ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
+                </div>`
+              : ""
+          }
+
+          ${
+            isOngoing && timing
+              ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-100/85 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-[11px] font-extrabold inline-flex items-center gap-1.5 w-full">
+                  <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
+                  <span data-portal-timer-asm="${a.id}" data-end-ms="${timing.endMs}" data-ses-id="${ses.id}" class="sapa-tabular">
+                    Sisa Waktu: ${formatDurationClock(timing.remainingSeconds)}
+                  </span>
+                </div>`
+              : ""
+          }
+        </div>
+
+        ${
+          status === "selesai"
+            ? `<div class="py-2 px-3 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-[11px] font-bold text-center border border-emerald-200 dark:border-emerald-800">✓ Selesai Dikerjakan</div>`
+            : status === "terkunci_pelanggaran"
+            ? `<div class="py-2 px-3 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 text-[11px] font-bold text-center border border-rose-200 dark:border-rose-800">Terkunci Pengawas</div>`
+            : isScheduleExpired
+            ? `<div class="py-2 px-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[11px] font-bold text-center border border-rose-200 dark:border-rose-800">Asesmen Sudah Ditutup</div>`
+            : isScheduledLocked
+            ? `<button type="button" disabled class="w-full py-2 px-3 rounded-xl bg-blue-100/80 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 text-[11px] font-bold text-center border border-blue-200 dark:border-blue-800 cursor-not-allowed">Belum Dibuka (Terjadwal)</button>`
+            : `<button type="button" data-student-start-exam="${a.id}" data-is-resume="${isOngoing ? "1" : "0"}"
+                class="w-full py-2 px-3 rounded-xl ${
+                  isOngoing
+                    ? "bg-amber-500 hover:bg-amber-600 text-white"
+                    : btnPrimaryCls
+                } text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer">
+                <i data-lucide="${isOngoing ? "play-circle" : "arrow-right-circle"}" class="w-3.5 h-3.5"></i>
+                <span>${isOngoing ? "Lanjutkan Ujian" : "Mulai Ujian"}</span>
+              </button>`
+        }
+      </div>
+    `;
+  };
 
   return `
     <div id="sapa-portal-home" class="min-h-screen bg-[#f6f5f0] p-3 sm:p-5 transition-colors duration-300">
-      <div class="max-w-6xl mx-auto space-y-4 sapa-page-enter">
-        <!-- HEADER PROFIL MURID (RINGKAS & LENGKAP) -->
+      <div class="max-w-6xl mx-auto space-y-3.5 sapa-page-enter">
+        <!-- HEADER PROFIL MURID (Nama, NISN, NIS, Jenis Kelamin, Kelas) -->
         <header class="relative overflow-hidden rounded-2xl sapa-banner-aurora text-white p-4 sm:p-5 shadow-soft border border-blue-700/40">
           <div class="sapa-aurora-orb sapa-aurora-orb-1 pointer-events-none"></div>
           <div class="sapa-aurora-orb sapa-aurora-orb-2 pointer-events-none"></div>
@@ -915,7 +1110,7 @@ export function renderStudentPortalPage() {
                 <span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 ring-2 ring-[#102344]" title="Portal Aktif"></span>
               </div>
 
-              <div class="min-w-0 space-y-1">
+              <div class="min-w-0 space-y-1.5">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="sapa-badge-nowrap px-2 py-0.5 rounded-full bg-white/15 border border-white/20 text-[10px] font-bold uppercase tracking-wider text-blue-100">
                     ${escapeHtml(schoolName)}
@@ -931,6 +1126,12 @@ export function renderStudentPortalPage() {
                 </h1>
 
                 <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-blue-100">
+                  <span id="portal-stu-nisn" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/10 border border-white/15 font-mono font-semibold">
+                    <span>NISN: ${escapeHtml(nisnVal || "-")}</span>
+                  </span>
+                  <span id="portal-stu-nis" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/10 border border-white/15 font-mono font-semibold">
+                    <span>NIS: ${escapeHtml(nisVal || "-")}</span>
+                  </span>
                   <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/10 border border-white/15 font-semibold">
                     <i data-lucide="user" class="w-3 h-3 text-blue-200"></i>
                     <span>${escapeHtml(jkLabel)}</span>
@@ -958,6 +1159,47 @@ export function renderStudentPortalPage() {
           </div>
         </header>
 
+        <!-- BILAH FILTER ASESMEN (TEPAT DI BAWAH HEADER IDENTITAS) -->
+        <section class="bg-white rounded-xl border border-slate-200/90 p-2.5 sm:p-3 shadow-2xs">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 px-1">
+              <i data-lucide="filter" class="w-3.5 h-3.5 text-blue-600"></i>
+              <span>Filter:</span>
+            </div>
+            <select id="portal-filter-mapel" class="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold min-w-[140px]">
+              <option value="ALL" ${fMapel === "ALL" ? "selected" : ""}>Semua Mapel</option>
+              ${mapelOptions
+                .map(
+                  (m) =>
+                    `<option value="${escapeHtml(m.key)}" ${fMapel === m.key ? "selected" : ""}>${escapeHtml(m.code)}${
+                      m.name && m.name.toUpperCase() !== m.code.toUpperCase() ? ` — ${escapeHtml(m.name)}` : ""
+                    }</option>`
+                )
+                .join("")}
+            </select>
+            <select id="portal-filter-semester" class="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold">
+              <option value="ALL" ${fSem === "ALL" ? "selected" : ""}>Semua Semester</option>
+              <option value="GANJIL" ${fSem === "GANJIL" ? "selected" : ""}>Ganjil</option>
+              <option value="GENAP" ${fSem === "GENAP" ? "selected" : ""}>Genap</option>
+            </select>
+            <select id="portal-filter-jenis" class="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold">
+              <option value="ALL" ${fJenis === "ALL" ? "selected" : ""}>Semua Jenis Asesmen</option>
+              <option value="SLM" ${fJenis === "SLM" ? "selected" : ""}>Sumatif Lingkup Materi</option>
+              <option value="STS" ${fJenis === "STS" ? "selected" : ""}>Sumatif Tengah Semester</option>
+              <option value="SAS" ${fJenis === "SAS" ? "selected" : ""}>Sumatif Akhir Semester</option>
+              <option value="TAMBAHAN" ${fJenis === "TAMBAHAN" ? "selected" : ""}>Asesmen Tambahan</option>
+            </select>
+            ${
+              hasActiveFilter
+                ? `<button type="button" id="btn-portal-reset-filter" class="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 transition">
+                    <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
+                    <span>Reset Filter</span>
+                  </button>`
+                : ""
+            }
+          </div>
+        </section>
+
         <!-- BANNER PENGINGAT LAYAR PENUH HALUS (HANYA TAMPIL JIKA BELUM FULLSCREEN) -->
         <div id="portal-fullscreen-reminder" class="${isFullscreenNow ? "hidden" : ""} rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 text-xs text-amber-900">
@@ -975,7 +1217,10 @@ export function renderStudentPortalPage() {
           <div class="bg-white rounded-xl px-3.5 py-2.5 border border-slate-200/90 shadow-2xs flex items-center justify-between gap-2">
             <div>
               <div class="text-[11px] font-semibold text-slate-500">Tersedia</div>
-              <div class="text-lg sm:text-xl font-extrabold text-[#0B192C] sapa-tabular leading-tight">${myAssessments.length}</div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="portal-stat-total" class="text-lg sm:text-xl font-extrabold text-[#0B192C] sapa-tabular leading-tight">${myAssessments.length}</span>
+                ${hasActiveFilter ? `<span class="text-[10px] text-slate-400">dari ${allMyAssessments.length} total</span>` : ""}
+              </div>
             </div>
             <div class="w-8 h-8 rounded-lg bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
               <i data-lucide="book-open-check" class="w-4 h-4"></i>
@@ -984,7 +1229,10 @@ export function renderStudentPortalPage() {
           <div class="bg-white rounded-xl px-3.5 py-2.5 border border-slate-200/90 shadow-2xs flex items-center justify-between gap-2">
             <div>
               <div class="text-[11px] font-semibold text-slate-500">Berlangsung</div>
-              <div class="text-lg sm:text-xl font-extrabold text-amber-600 sapa-tabular leading-tight">${ongoingCount}</div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="portal-stat-ongoing" class="text-lg sm:text-xl font-extrabold text-amber-600 sapa-tabular leading-tight">${ongoingCount}</span>
+                ${hasActiveFilter ? `<span class="text-[10px] text-slate-400">dari ${totalOngoingCount} total</span>` : ""}
+              </div>
             </div>
             <div class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
               <i data-lucide="clock" class="w-4 h-4"></i>
@@ -993,7 +1241,10 @@ export function renderStudentPortalPage() {
           <div class="bg-white rounded-xl px-3.5 py-2.5 border border-slate-200/90 shadow-2xs flex items-center justify-between gap-2">
             <div>
               <div class="text-[11px] font-semibold text-slate-500">Selesai</div>
-              <div class="text-lg sm:text-xl font-extrabold text-emerald-600 sapa-tabular leading-tight">${doneCount}</div>
+              <div class="flex items-baseline gap-1.5">
+                <span id="portal-stat-done" class="text-lg sm:text-xl font-extrabold text-emerald-600 sapa-tabular leading-tight">${doneCount}</span>
+                ${hasActiveFilter ? `<span class="text-[10px] text-slate-400">dari ${totalDoneCount} total</span>` : ""}
+              </div>
             </div>
             <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
               <i data-lucide="check-circle-2" class="w-4 h-4"></i>
@@ -1001,12 +1252,12 @@ export function renderStudentPortalPage() {
           </div>
         </section>
 
-        <!-- DAFTAR ASESMEN AKTIF (PADAT & TERURUT PRIORITAS) -->
+        <!-- DAFTAR ASESMEN AKTIF (4 BLOK KATEGORI BERWARNA) -->
         <section class="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
               <h2 class="text-sm sm:text-base font-extrabold text-[#0B192C]">Daftar Asesmen Aktif Kelas ${escapeHtml(kelasClean || "-")}</h2>
-              <p class="text-[11px] sm:text-xs text-slate-500">Asesmen berlangsung &amp; aktif ditampilkan paling atas.</p>
+              <p class="text-[11px] sm:text-xs text-slate-500">Dikelompokkan per jenis asesmen; ujian berlangsung &amp; aktif tampil paling atas.</p>
             </div>
             <div class="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1.5">
               <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-600"></i>
@@ -1014,119 +1265,50 @@ export function renderStudentPortalPage() {
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-            ${
-              myAssessments.length === 0
-                ? `<div class="sm:col-span-2 lg:col-span-3 xl:col-span-4 py-10 text-center text-sm text-slate-400 border border-dashed border-slate-200 rounded-2xl">Belum ada asesmen aktif untuk kelas Anda.</div>`
-                : myAssessments
-                    .map((a) => {
-                      const ses = state.data.exam_sessions.find(
-                        (s) => String(s.assessment_id) === String(a.id) && String(s.student_id) === String(stu.id)
+          ${
+            allMyAssessments.length === 0
+              ? `<div class="py-10 text-center text-sm text-slate-400 border border-dashed border-slate-200 rounded-2xl">Belum ada asesmen aktif untuk kelas Anda.</div>`
+              : myAssessments.length === 0
+              ? `<div class="py-10 px-4 text-center space-y-3 border border-dashed border-slate-200 rounded-2xl">
+                  <div class="text-sm font-semibold text-slate-600 dark:text-slate-300">Tidak ada asesmen yang cocok dengan filter yang dipilih.</div>
+                  <button type="button" id="btn-portal-show-all" class="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition">
+                    <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                    <span>Tampilkan Semua Asesmen</span>
+                  </button>
+                </div>`
+              : `<div class="space-y-4">
+                  ${categoriesToRender
+                    .map((cat) => {
+                      const items = myAssessments.filter(
+                        (a) => normalizeAssessmentCategoryKey(a.jenis_sumatif) === cat.key
                       );
-                      const status = ses?.status || "belum";
-                      const qCount = state.data.questions.filter((q) => String(q.assessment_id) === String(a.id)).length;
-                      const isOngoing = status === "berlangsung";
-                      const timing = isOngoing ? resolveExamSessionTiming(stu.id, a, ses) : null;
-                      const eff = getAssessmentEffectiveStatus(a);
-                      const subjTheme = getSubjectColorTheme(a.mata_pelajaran);
-                      const isScheduledLocked = status !== "selesai" && eff.state === "scheduled";
-                      const isScheduleExpired = status !== "selesai" && eff.state === "expired";
-
-                      const statusBadge =
-                        status === "selesai"
-                          ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold inline-flex items-center gap-1">
-                              <i data-lucide="check-circle-2" class="w-3 h-3"></i>
-                              <span>Selesai</span>
-                            </span>`
-                          : status === "terkunci_pelanggaran"
-                          ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[10px] font-bold">Terkunci</span>`
-                          : isScheduleExpired
-                          ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[10px] font-bold">Jadwal Berakhir</span>`
-                          : isScheduledLocked
-                          ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10px] font-bold inline-flex items-center gap-1">
-                              <i data-lucide="clock" class="w-3 h-3"></i>
-                              <span>Terjadwal</span>
-                            </span>`
-                          : isOngoing
-                          ? `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-bold inline-flex items-center gap-1">
-                              <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-                              <span>Berlangsung</span>
-                            </span>`
-                          : `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold">Aktif</span>`;
-
                       return `
-                        <div class="${subjTheme.cardCls} p-4 rounded-2xl border ${
-                          isOngoing && !isScheduleExpired
-                            ? "ring-2 ring-amber-400/60"
-                            : status === "selesai"
-                            ? "opacity-90"
-                            : ""
-                        } flex flex-col justify-between gap-3 shadow-2xs hover:shadow-md transition"
-                          ${isScheduledLocked && eff.startMs ? `data-portal-open-at="${eff.startMs}"` : ""}
-                          ${status !== "selesai" && status !== "terkunci_pelanggaran" && !isScheduleExpired && eff.endMs ? `data-portal-close-at="${eff.endMs}"` : ""}>
-                          <div class="space-y-2">
-                            <div class="flex items-start justify-between gap-1.5">
-                              <span class="${subjTheme.badgeCls} inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-bold max-w-[165px]" title="${escapeHtml(a.mata_pelajaran)}">
-                                <span class="${subjTheme.dotCls} w-1.5 h-1.5 rounded-full shrink-0"></span>
-                                <span class="truncate">${escapeHtml(a.mata_pelajaran)}</span>
-                              </span>
-                              ${statusBadge}
+                        <div data-portal-cat-block="${cat.key}" class="sapa-portal-block ${cat.blockCls}">
+                          <div class="sapa-portal-block-head px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                              <i data-lucide="${cat.icon}" class="w-4 h-4 shrink-0"></i>
+                              <div class="min-w-0">
+                                <h3 class="text-xs sm:text-sm font-extrabold leading-tight">${escapeHtml(cat.title)}</h3>
+                                <p class="text-[11px] opacity-80 truncate">${escapeHtml(cat.desc)}</p>
+                              </div>
                             </div>
-
-                            <h3 class="text-sm font-extrabold text-slate-900 leading-snug line-clamp-2">${escapeHtml(a.judul)}</h3>
-
-                            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 font-medium">
-                              <span>${qCount} Soal</span>
-                              <span>&bull;</span>
-                              <span>${a.durasi || 60} Menit</span>
-                            </div>
-
-                            ${
-                              eff.hasSchedule
-                                ? `<div class="sapa-subj-chip px-2.5 py-1.5 rounded-lg border border-blue-200/70 text-[10px] text-blue-900 space-y-0.5">
-                                    ${eff.startIso ? `<div>Buka: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
-                                    ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
-                                  </div>`
-                                : ""
-                            }
-
-                            ${
-                              isOngoing && timing
-                                ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-100/80 border border-amber-300 text-amber-900 text-[11px] font-extrabold inline-flex items-center gap-1.5 w-full">
-                                    <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
-                                    <span data-portal-timer-asm="${a.id}" data-end-ms="${timing.endMs}" data-ses-id="${ses.id}" class="sapa-tabular">
-                                      Sisa Waktu: ${formatDurationClock(timing.remainingSeconds)}
-                                    </span>
-                                  </div>`
-                                : ""
-                            }
+                            <span class="px-2 py-0.5 rounded-full bg-white/75 dark:bg-slate-900/50 text-[11px] font-extrabold shrink-0">
+                              ${items.length} Asesmen
+                            </span>
                           </div>
-
                           ${
-                            status === "selesai"
-                              ? `<div class="py-2 px-3 rounded-xl bg-emerald-100 text-emerald-800 text-[11px] font-bold text-center border border-emerald-200">✓ Selesai Dikerjakan</div>`
-                              : status === "terkunci_pelanggaran"
-                              ? `<div class="py-2 px-3 rounded-xl bg-rose-100 text-rose-800 text-[11px] font-bold text-center border border-rose-200">Terkunci Pengawas</div>`
-                              : isScheduleExpired
-                              ? `<div class="py-2 px-3 rounded-xl bg-rose-50 text-rose-700 text-[11px] font-bold text-center border border-rose-200">Asesmen Sudah Ditutup</div>`
-                              : isScheduledLocked
-                              ? `<button type="button" disabled class="w-full py-2 px-3 rounded-xl bg-blue-100/80 text-blue-800 text-[11px] font-bold text-center border border-blue-200 cursor-not-allowed">Belum Dibuka (Terjadwal)</button>`
-                              : `<button type="button" data-student-start-exam="${a.id}" data-is-resume="${isOngoing ? "1" : "0"}"
-                                  class="w-full py-2 px-3 rounded-xl ${
-                                    isOngoing
-                                      ? "bg-amber-500 hover:bg-amber-600 text-white"
-                                      : "bg-[#2563EB] hover:bg-blue-700 text-white"
-                                  } text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition">
-                                  <i data-lucide="${isOngoing ? "play-circle" : "arrow-right-circle"}" class="w-3.5 h-3.5"></i>
-                                  <span>${isOngoing ? "Lanjutkan Ujian" : "Mulai Ujian"}</span>
-                                </button>`
+                            items.length === 0
+                              ? `<div class="px-3.5 py-2 text-[11px] opacity-75 italic">Belum ada asesmen aktif pada kategori ini.</div>`
+                              : `<div class="p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                                  ${items.map((a) => renderAssessmentCard(a, "sapa-portal-btn-primary")).join("")}
+                                </div>`
                           }
                         </div>
                       `;
                     })
-                    .join("")
-            }
-          </div>
+                    .join("")}
+                </div>`
+          }
         </section>
       </div>
     </div>
@@ -1540,6 +1722,27 @@ export function bindStudentPortalEvents() {
       triggerRender();
     });
   });
+
+  document.getElementById("portal-filter-mapel")?.addEventListener("change", (e) => {
+    state.filters.portalMapel = e.target.value;
+    triggerRender();
+  });
+  document.getElementById("portal-filter-semester")?.addEventListener("change", (e) => {
+    state.filters.portalSemester = e.target.value;
+    triggerRender();
+  });
+  document.getElementById("portal-filter-jenis")?.addEventListener("change", (e) => {
+    state.filters.portalJenis = e.target.value;
+    triggerRender();
+  });
+  const resetPortalFilters = () => {
+    state.filters.portalMapel = "ALL";
+    state.filters.portalSemester = "ALL";
+    state.filters.portalJenis = "ALL";
+    triggerRender();
+  };
+  document.getElementById("btn-portal-reset-filter")?.addEventListener("click", resetPortalFilters);
+  document.getElementById("btn-portal-show-all")?.addEventListener("click", resetPortalFilters);
 
   document.getElementById("btn-portal-reenter-fullscreen")?.addEventListener("click", async () => {
     await enterExamFullscreenSafe();

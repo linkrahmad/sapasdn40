@@ -219,6 +219,48 @@ export function matchesCanonicalMapel(a, b, subjectsMaster = []) {
 
 const STUDENT_IDENTITY_FALLBACK_KEY = "sapa_student_identity_fallback_v1";
 
+export function normalizeAssessmentCategoryKey(jenisSumatif) {
+  const raw = String(jenisSumatif || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+  if (!raw) return "SLM";
+  if (
+    raw === "TAMBAHAN" ||
+    raw.includes("TAMBAHAN") ||
+    raw.includes("REMEDIAL") ||
+    raw.includes("KHUSUS") ||
+    raw.includes("PENGAYAAN")
+  ) {
+    return "TAMBAHAN";
+  }
+  if (
+    raw === "SAS" ||
+    raw === "PAS" ||
+    raw.includes("AKHIR SEMESTER") ||
+    raw.includes("SUMATIF AKHIR")
+  ) {
+    return "SAS";
+  }
+  if (
+    raw === "STS" ||
+    raw === "PTS" ||
+    raw.includes("TENGAH SEMESTER") ||
+    raw.includes("SUMATIF TENGAH")
+  ) {
+    return "STS";
+  }
+  if (
+    raw === "LM" ||
+    raw === "SLM" ||
+    raw.includes("LINGKUP MATERI") ||
+    raw.includes("AKHIR BAB")
+  ) {
+    return "SLM";
+  }
+  return "SLM";
+}
+
 export function cleanIdentityCode(val) {
   if (val === null || val === undefined) return "";
   const s = String(val).trim();

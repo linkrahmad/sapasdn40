@@ -671,6 +671,143 @@ body.sapa-dark .sapa-stu-dropdown button:hover {
   background-color: #273549 !important;
 }
 
+/* Portal Murid: 4 Blok Kategori Asesmen (Light & Dark Mode) */
+.sapa-portal-block {
+  border-radius: 1rem;
+  border-width: 1px;
+  border-left-width: 4px;
+  overflow: hidden;
+  transition: background-color 250ms ease, border-color 250ms ease;
+}
+.sapa-portal-block-slm {
+  background-color: #EFF6FF;
+  border-color: #BFDBFE;
+  border-left-color: #2563EB;
+}
+.sapa-portal-block-slm .sapa-portal-block-head {
+  background-color: #DBEAFE;
+  color: #1E40AF;
+}
+.sapa-portal-block-slm .sapa-portal-btn-primary {
+  background-color: #2563EB;
+  color: #FFFFFF;
+}
+.sapa-portal-block-slm .sapa-portal-btn-primary:hover {
+  background-color: #1D4ED8;
+}
+
+.sapa-portal-block-sts {
+  background-color: #FFFBEB;
+  border-color: #FDE68A;
+  border-left-color: #D97706;
+}
+.sapa-portal-block-sts .sapa-portal-block-head {
+  background-color: #FEF3C7;
+  color: #92400E;
+}
+.sapa-portal-block-sts .sapa-portal-btn-primary {
+  background-color: #B45309;
+  color: #FFFFFF;
+}
+.sapa-portal-block-sts .sapa-portal-btn-primary:hover {
+  background-color: #92400E;
+}
+
+.sapa-portal-block-sas {
+  background-color: #F5F3FF;
+  border-color: #DDD6FE;
+  border-left-color: #6D28D9;
+}
+.sapa-portal-block-sas .sapa-portal-block-head {
+  background-color: #EDE9FE;
+  color: #5B21B6;
+}
+.sapa-portal-block-sas .sapa-portal-btn-primary {
+  background-color: #6D28D9;
+  color: #FFFFFF;
+}
+.sapa-portal-block-sas .sapa-portal-btn-primary:hover {
+  background-color: #5B21B6;
+}
+
+.sapa-portal-block-tambahan {
+  background-color: #F0FDFA;
+  border-color: #99F6E4;
+  border-left-color: #0D9488;
+}
+.sapa-portal-block-tambahan .sapa-portal-block-head {
+  background-color: #CCFBF1;
+  color: #115E59;
+}
+.sapa-portal-block-tambahan .sapa-portal-btn-primary {
+  background-color: #0F766E;
+  color: #FFFFFF;
+}
+.sapa-portal-block-tambahan .sapa-portal-btn-primary:hover {
+  background-color: #115E59;
+}
+
+body.sapa-dark .sapa-portal-block-slm {
+  background-color: rgba(30, 58, 138, 0.28);
+  border-color: #1D4ED8;
+  border-left-color: #60A5FA;
+}
+body.sapa-dark .sapa-portal-block-slm .sapa-portal-block-head {
+  background-color: rgba(30, 58, 138, 0.5);
+  color: #93C5FD;
+}
+body.sapa-dark .sapa-portal-block-slm .sapa-portal-btn-primary {
+  background-color: #2563EB;
+  color: #FFFFFF;
+}
+
+body.sapa-dark .sapa-portal-block-sts {
+  background-color: rgba(146, 64, 14, 0.28);
+  border-color: #B45309;
+  border-left-color: #FBBF24;
+}
+body.sapa-dark .sapa-portal-block-sts .sapa-portal-block-head {
+  background-color: rgba(146, 64, 14, 0.5);
+  color: #FCD34D;
+}
+body.sapa-dark .sapa-portal-block-sts .sapa-portal-btn-primary {
+  background-color: #B45309;
+  color: #FFFFFF;
+}
+
+body.sapa-dark .sapa-portal-block-sas {
+  background-color: rgba(91, 33, 182, 0.28);
+  border-color: #7C3AED;
+  border-left-color: #A78BFA;
+}
+body.sapa-dark .sapa-portal-block-sas .sapa-portal-block-head {
+  background-color: rgba(91, 33, 182, 0.5);
+  color: #C4B5FD;
+}
+body.sapa-dark .sapa-portal-block-sas .sapa-portal-btn-primary {
+  background-color: #7C3AED;
+  color: #FFFFFF;
+}
+
+body.sapa-dark .sapa-portal-block-tambahan {
+  background-color: rgba(17, 94, 89, 0.28);
+  border-color: #0F766E;
+  border-left-color: #2DD4BF;
+}
+body.sapa-dark .sapa-portal-block-tambahan .sapa-portal-block-head {
+  background-color: rgba(17, 94, 89, 0.5);
+  color: #5EEAD4;
+}
+body.sapa-dark .sapa-portal-block-tambahan .sapa-portal-btn-primary {
+  background-color: #0F766E;
+  color: #FFFFFF;
+}
+
+body.sapa-dark .sapa-portal-card-item {
+  background-color: rgba(15, 23, 42, 0.72) !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+}
+
 /* Dokumen cetak tetap selalu putih bersih */
 body.sapa-dark .doc-paper-sheet,
 body.sapa-dark .doc-paper-sheet * {

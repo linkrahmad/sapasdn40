@@ -144,7 +144,10 @@ export const state = {
     adminDocSearch: "",
     adminDocType: "ALL",
     adminDocStatus: "ALL",
-    adminDocClass: "ALL"
+    adminDocClass: "ALL",
+    portalMapel: "ALL",
+    portalSemester: "ALL",
+    portalJenis: "ALL"
   },
 
   settings: {
