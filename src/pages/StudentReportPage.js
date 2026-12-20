@@ -12,6 +12,9 @@ import {
 import {
   computeStudentReportData,
   getReportConfig,
+  getSavedEntriesMapForScope,
+  buildReportBaselineSnapshot,
+  isReportDirty,
   saveReportCardConfig,
   saveReportCardEntriesBatch,
   bulkFillEmptySikapEntries,
@@ -75,10 +78,14 @@ function getReportUiState() {
   if (!state.modals) state.modals = {};
   if (!state.modals.reportCardUi) {
     state.modals.reportCardUi = {
+      scopeKey: "",
+      loadedSyncAt: null,
+      baselineSnapshot: "",
       draftConfig: null,
       draftEntries: {},
       dirty: false,
       saving: false,
+      refreshing: false,
       lastSavedAt: null,
       previewIncomplete: false,
       kktpPanelOpen: false,
@@ -87,6 +94,44 @@ function getReportUiState() {
     };
   }
   return state.modals.reportCardUi;
+}
+
+function getMergedEffectiveEntriesMap(scope, draftEntries = {}) {
+  const saved = getSavedEntriesMapForScope(scope);
+  const merged = { ...saved };
+  Object.entries(draftEntries || {}).forEach(([sid, val]) => {
+    if (!sid || !val) return;
+    merged[sid] = {
+      ...(merged[sid] || { sikap: null, kehadiran_override: null }),
+      ...val
+    };
+  });
+  return merged;
+}
+
+function syncReportDirtyFlag(scope) {
+  const ui = getReportUiState();
+  const mergedEntries = getMergedEffectiveEntriesMap(scope, ui.draftEntries);
+  ui.dirty = isReportDirty(ui.baselineSnapshot, {
+    config: ui.draftConfig,
+    entriesMap: mergedEntries
+  });
+  return ui.dirty;
+}
+
+function resetReportDraftFromSaved(scope, ui) {
+  const cfg = getReportConfig(scope);
+  const savedEntries = getSavedEntriesMapForScope(scope);
+  ui.scopeKey = buildReportScopeKey(scope);
+  ui.loadedSyncAt = state.lastSyncAt || null;
+  ui.draftConfig = { ...cfg };
+  ui.draftEntries = {};
+  ui.previewIncomplete = Boolean(cfg.allow_partial_score);
+  ui.baselineSnapshot = buildReportBaselineSnapshot({
+    config: cfg,
+    entriesMap: savedEntries
+  });
+  ui.dirty = false;
 }
 
 function resolveCurrentScope() {
@@ -113,22 +158,24 @@ function resolveCurrentScope() {
     state.filters.reportMapel = mapel;
   }
 
-  const scopeKey = buildReportScopeKey({
-    tahunPelajaran: tahun,
-    semester,
-    kelas,
-    mataPelajaran: mapel
-  });
-
+  const scope = { tahunPelajaran: tahun, semester, kelas, mataPelajaran: mapel };
+  const scopeKey = buildReportScopeKey(scope);
   const ui = getReportUiState();
-  if (!ui.draftConfig || ui.scopeKey !== scopeKey) {
-    ui.scopeKey = scopeKey;
-    ui.draftConfig = { ...getReportConfig({ tahunPelajaran: tahun, semester, kelas, mataPelajaran: mapel }) };
-    ui.draftEntries = {};
-    ui.dirty = false;
+
+  const needsInitialHydration = !ui.draftConfig || ui.scopeKey !== scopeKey;
+  const needsPostSyncRefresh =
+    !ui.dirty && state.lastSyncAt && ui.loadedSyncAt !== state.lastSyncAt;
+
+  if (needsInitialHydration || needsPostSyncRefresh) {
+    resetReportDraftFromSaved(scope, ui);
   }
 
-  return { tahun, semester, kelas, mapel, scopeKey, allowedClasses, allowedSubjects, years };
+  return { tahun, semester, kelas, mapel, scope, scopeKey, allowedClasses, allowedSubjects, years };
+}
+
+function renderDirtyPillHtml(isDirty) {
+  if (!isDirty) return "";
+  return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">● Perubahan belum disimpan</span>`;
 }
 
 export function renderStudentReportPage() {
@@ -143,6 +190,7 @@ export function renderStudentReportPage() {
   } = resolveCurrentScope();
 
   const ui = getReportUiState();
+  const isInitialLoading = Boolean(state.syncing && !state.lastSyncAt && state.data.students.length === 0);
   const school = state.settings.school || {};
   const sig = getResolvedPrintSignatureContext(
     "student_report",
@@ -172,7 +220,7 @@ export function renderStudentReportPage() {
       ? "bg-amber-50 text-amber-800 border-amber-200"
       : "bg-rose-50 text-rose-700 border-rose-200";
   const weightStatusLabel = isWeight100
-    ? `Total Bobot: 100% (Pas)`
+    ? "Total Bobot: 100% (Pas)"
     : cfg.normalize_weights && report.totalWeight > 0
       ? `Total Bobot: ${report.totalWeight}% (Dinormalisasi ke 100%)`
       : `Total Bobot: ${report.totalWeight}% (Harus 100%)`;
@@ -193,11 +241,9 @@ export function renderStudentReportPage() {
           <div>
             <div class="flex items-center gap-2 flex-wrap">
               <h2 class="text-lg font-extrabold text-slate-900">Laporan Hasil Belajar Murid</h2>
-              <span data-rc-dirty-pill class="${ui.dirty ? "" : "hidden "}inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                ● Perubahan belum disimpan
-              </span>
+              <span data-rc-dirty-slot>${renderDirtyPillHtml(ui.dirty)}</span>
               ${
-                lastSavedText
+                lastSavedText && !ui.dirty
                   ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Tersimpan ${escapeHtml(lastSavedText)}</span>`
                   : ""
               }
@@ -205,13 +251,13 @@ export function renderStudentReportPage() {
             <p class="text-xs text-slate-500 mt-0.5">Rekapitulasi nilai Sumatif (SLM, STS, SAS), Kehadiran otomatis/override, Sikap, Nilai Rapor berbobot, &amp; Capaian Pembelajaran.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <button id="btnRcRefresh" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5" title="Muat ulang data nilai ujian & absensi dari server">
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Segarkan Data
+            <button id="btnRcRefresh" type="button" ${ui.refreshing || state.syncing ? "disabled" : ""} class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5" title="Muat ulang data nilai ujian & absensi dari server">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 ${ui.refreshing || state.syncing ? "animate-spin" : ""}"></i> ${ui.refreshing ? "Memuat..." : "Segarkan Data"}
             </button>
-            <button id="btnRcEditIdentity" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5" title="Atur Nama/NIP Guru, Kepala Sekolah, & Tanggal Cetak">
+            <button id="btnRcEditIdentity" type="button" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5" title="Atur Nama/NIP Guru, Kepala Sekolah, & Tanggal Cetak">
               <i data-lucide="id-card" class="w-3.5 h-3.5"></i> Identitas Cetak
             </button>
-            <button id="btnRcSaveAll" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm">
+            <button id="btnRcSaveAll" type="button" ${ui.saving ? "disabled" : ""} class="sapa-rc-btn-primary px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition">
               <i data-lucide="save" class="w-3.5 h-3.5"></i> ${ui.saving ? "Menyimpan..." : "Simpan Perubahan"}
             </button>
           </div>
@@ -264,7 +310,7 @@ export function renderStudentReportPage() {
         </div>
 
         <!-- Panel Atur Batas Capaian Manual (Opsional) -->
-        <div id="rcKktpPanel" class="${ui.kktpPanelOpen ? "" : "hidden "}p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+        <div id="rcKktpPanel" class="${ui.kktpPanelOpen ? "grid " : "hidden "}p-3 rounded-xl bg-slate-50 border border-slate-200 grid-cols-1 sm:grid-cols-4 gap-3 items-end">
           <div>
             <div class="text-[11px] font-bold text-slate-600">Butuh Intervensi</div>
             <div class="text-xs font-semibold text-rose-700 mt-1">&lt; ${bounds.kktp} (0 – ${bounds.butuhMax})</div>
@@ -296,11 +342,11 @@ export function renderStudentReportPage() {
               Reset Default (40/20/20/10/10)
             </button>
             <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer select-none px-2 py-1 rounded-lg hover:bg-slate-50">
-              <input id="rcToggleNormalize" type="checkbox" ${cfg.normalize_weights ? "checked" : ""} class="rounded border-slate-300 text-brand-600" />
+              <input id="rcToggleNormalize" type="checkbox" ${cfg.normalize_weights ? "checked" : ""} class="rounded border-slate-300 text-[#2563EB]" />
               Normalisasi otomatis ke 100%
             </label>
-            <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer select-none px-2 py-1 rounded-lg hover:bg-slate-50">
-              <input id="rcTogglePreviewIncomplete" type="checkbox" ${ui.previewIncomplete ? "checked" : ""} class="rounded border-slate-300 text-brand-600" />
+            <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer select-none px-2 py-1 rounded-lg hover:bg-slate-50" title="Jika dicentang, komponen yang sudah ada tetap dihitung sebelum semua ujian selesai.">
+              <input id="rcTogglePreviewIncomplete" type="checkbox" ${ui.previewIncomplete ? "checked" : ""} class="rounded border-slate-300 text-[#2563EB]" />
               Pratinjau nilai belum lengkap
             </label>
           </div>
@@ -338,6 +384,12 @@ export function renderStudentReportPage() {
           </div>
         </div>
       </div>
+
+      ${
+        isInitialLoading
+          ? `<div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-8 text-center text-xs font-semibold text-slate-500">Memuat data Laporan Hasil Belajar Murid dari server SAPA...</div>`
+          : ""
+      }
 
       <!-- Area Dokumen Laporan Hasil Belajar (CONTOH REKAP + Print A4 Landscape) -->
       <div id="rcPrintableSheet" class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-6 space-y-4">
@@ -435,7 +487,7 @@ export function renderStudentReportPage() {
                         const attInfo = r.attendanceInfo || {};
                         const missingHint =
                           r.missingComponents && r.missingComponents.length > 0
-                            ? `Menunggu: ${r.missingComponents.join(", ")}`
+                            ? `Belum lengkap: ${r.missingComponents.join(", ")}`
                             : "";
                         return `
                           <tr class="hover:bg-slate-50/70 transition-colors">
@@ -576,8 +628,10 @@ export function renderStudentReportPage() {
 }
 
 function updateComputedDomInPlace() {
-  const { tahun, semester, kelas, mapel } = resolveCurrentScope();
+  const { tahun, semester, kelas, mapel, scope } = resolveCurrentScope();
   const ui = getReportUiState();
+  syncReportDirtyFlag(scope);
+
   const report = computeStudentReportData({
     kelas,
     mataPelajaran: mapel,
@@ -588,8 +642,8 @@ function updateComputedDomInPlace() {
     previewIncomplete: Boolean(ui.previewIncomplete)
   });
 
-  const dirtyPill = document.querySelector("[data-rc-dirty-pill]");
-  if (dirtyPill) dirtyPill.classList.toggle("hidden", !ui.dirty);
+  const dirtySlot = document.querySelector("[data-rc-dirty-slot]");
+  if (dirtySlot) dirtySlot.innerHTML = renderDirtyPillHtml(ui.dirty);
 
   const isWeight100 = report.totalWeight === 100;
   const weightBadge = document.querySelector("[data-rc-total-weight]");
@@ -621,7 +675,7 @@ function updateComputedDomInPlace() {
     if (raporEl) {
       const hint =
         r.missingComponents && r.missingComponents.length > 0
-          ? `Menunggu: ${r.missingComponents.join(", ")}`
+          ? `Belum lengkap: ${r.missingComponents.join(", ")}`
           : "";
       raporEl.title = hint;
       raporEl.innerHTML =
@@ -686,6 +740,7 @@ export function bindStudentReportEvents(opts = {}) {
     }
     state.filters.reportTahun = e.target.value;
     ui.draftConfig = null;
+    ui.dirty = false;
     triggerRender();
   });
 
@@ -696,6 +751,7 @@ export function bindStudentReportEvents(opts = {}) {
     }
     state.filters.reportSemester = e.target.value;
     ui.draftConfig = null;
+    ui.dirty = false;
     triggerRender();
   });
 
@@ -706,6 +762,7 @@ export function bindStudentReportEvents(opts = {}) {
     }
     state.filters.reportClass = e.target.value;
     ui.draftConfig = null;
+    ui.dirty = false;
     triggerRender();
   });
 
@@ -716,17 +773,28 @@ export function bindStudentReportEvents(opts = {}) {
     }
     state.filters.reportMapel = e.target.value;
     ui.draftConfig = null;
+    ui.dirty = false;
     triggerRender();
   });
 
   document.getElementById("btnRcRefresh")?.addEventListener("click", async () => {
-    await fetchAllData(true, true);
+    ui.refreshing = true;
     triggerRender();
+    try {
+      await fetchAllData(true, { background: false });
+      const { scope } = resolveCurrentScope();
+      if (!ui.dirty) {
+        resetReportDraftFromSaved(scope, ui);
+      }
+    } finally {
+      ui.refreshing = false;
+      triggerRender();
+    }
   });
 
   document.getElementById("btnRcEditIdentity")?.addEventListener("click", () => {
     const go = typeof navigateTo === "function" ? navigateTo : routerNavigateTo;
-    go("pengaturan_cetak");
+    go("print_identity");
   });
 
   // KKTP & Capaian Bounds
@@ -739,27 +807,25 @@ export function bindStudentReportEvents(opts = {}) {
     const val = e.target.value === "" ? 73 : clampScore(e.target.value, 0, 100);
     if (val === null) return;
     ui.draftConfig = { ...ui.draftConfig, kktp: val };
-    ui.dirty = true;
     updateComputedDomInPlace();
   });
 
   document.getElementById("rcInputBatasLayak")?.addEventListener("input", (e) => {
     const val = e.target.value === "" ? null : clampScore(e.target.value, 0, 100);
     ui.draftConfig = { ...ui.draftConfig, batas_layak: val };
-    ui.dirty = true;
     updateComputedDomInPlace();
   });
 
   document.getElementById("rcInputBatasMahir")?.addEventListener("input", (e) => {
     const val = e.target.value === "" ? null : clampScore(e.target.value, 0, 100);
     ui.draftConfig = { ...ui.draftConfig, batas_mahir: val };
-    ui.dirty = true;
     updateComputedDomInPlace();
   });
 
   document.getElementById("btnRcResetBounds")?.addEventListener("click", () => {
+    const { scope } = resolveCurrentScope();
     ui.draftConfig = { ...ui.draftConfig, batas_layak: null, batas_mahir: null };
-    ui.dirty = true;
+    syncReportDirtyFlag(scope);
     triggerRender();
   });
 
@@ -769,12 +835,12 @@ export function bindStudentReportEvents(opts = {}) {
       const key = inp.getAttribute("data-rc-weight");
       const val = inp.value === "" ? 0 : Math.max(0, Math.min(100, Number(inp.value) || 0));
       ui.draftConfig = { ...ui.draftConfig, [key]: val };
-      ui.dirty = true;
       updateComputedDomInPlace();
     });
   });
 
   document.getElementById("btnRcResetWeights")?.addEventListener("click", () => {
+    const { scope } = resolveCurrentScope();
     ui.draftConfig = {
       ...ui.draftConfig,
       bobot_slm: 40,
@@ -784,24 +850,30 @@ export function bindStudentReportEvents(opts = {}) {
       bobot_sikap: 10,
       normalize_weights: false
     };
-    ui.dirty = true;
+    syncReportDirtyFlag(scope);
     triggerRender();
   });
 
   document.getElementById("rcToggleNormalize")?.addEventListener("change", (e) => {
+    const { scope } = resolveCurrentScope();
     ui.draftConfig = { ...ui.draftConfig, normalize_weights: Boolean(e.target.checked) };
-    ui.dirty = true;
+    syncReportDirtyFlag(scope);
     triggerRender();
   });
 
   document.getElementById("rcTogglePreviewIncomplete")?.addEventListener("change", (e) => {
-    ui.previewIncomplete = Boolean(e.target.checked);
+    const { scope } = resolveCurrentScope();
+    const checked = Boolean(e.target.checked);
+    ui.previewIncomplete = checked;
+    ui.draftConfig = { ...ui.draftConfig, allow_partial_score: checked };
+    syncReportDirtyFlag(scope);
     triggerRender();
   });
 
   document.getElementById("rcAttendanceMode")?.addEventListener("change", (e) => {
+    const { scope } = resolveCurrentScope();
     ui.draftConfig = { ...ui.draftConfig, attendance_mode: e.target.value };
-    ui.dirty = true;
+    syncReportDirtyFlag(scope);
     triggerRender();
   });
 
@@ -815,19 +887,19 @@ export function bindStudentReportEvents(opts = {}) {
         ...(ui.draftEntries[sid] || {}),
         kehadiran_override: val
       };
-      ui.dirty = true;
       updateComputedDomInPlace();
     });
   });
 
   document.querySelectorAll("[data-rc-reset-att]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      const { scope } = resolveCurrentScope();
       const sid = btn.getAttribute("data-rc-reset-att");
       ui.draftEntries[sid] = {
         ...(ui.draftEntries[sid] || {}),
         kehadiran_override: null
       };
-      ui.dirty = true;
+      syncReportDirtyFlag(scope);
       triggerRender();
     });
   });
@@ -843,7 +915,6 @@ export function bindStudentReportEvents(opts = {}) {
         ...(ui.draftEntries[sid] || {}),
         sikap: val
       };
-      ui.dirty = true;
       updateComputedDomInPlace();
     });
 
@@ -873,7 +944,7 @@ export function bindStudentReportEvents(opts = {}) {
   });
 
   document.getElementById("btnRcBulkFillSikap")?.addEventListener("click", () => {
-    const { tahun, semester, kelas, mapel } = resolveCurrentScope();
+    const { tahun, semester, kelas, mapel, scope } = resolveCurrentScope();
     const fillVal = clampScore(ui.bulkSikapValue, 0, 100);
     if (fillVal === null) {
       showToast("Masukkan angka nilai Sikap antara 0 sampai 100.", "warning");
@@ -895,8 +966,8 @@ export function bindStudentReportEvents(opts = {}) {
     });
     ui.draftEntries = nextDraft;
     if (updatedCount > 0) {
-      ui.dirty = true;
-      showToast(`${updatedCount} kolom Sikap yang masih kosong diisi ${fillVal}.`, "success");
+      syncReportDirtyFlag(scope);
+      showToast(`${updatedCount} kolom Sikap yang masih kosong diisi ${fillVal}. Klik Simpan Perubahan untuk menyimpan.`, "success");
       triggerRender();
     } else {
       showToast("Semua kolom Sikap murid sudah terisi.", "info");
@@ -905,7 +976,7 @@ export function bindStudentReportEvents(opts = {}) {
 
   // Save All Changes
   document.getElementById("btnRcSaveAll")?.addEventListener("click", async () => {
-    const { tahun, semester, kelas, mapel } = resolveCurrentScope();
+    const { tahun, semester, kelas, mapel, scope } = resolveCurrentScope();
     if (!kelas || !mapel) {
       showToast("Pilih Kelas dan Mata Pelajaran terlebih dahulu.", "warning");
       return;
@@ -920,7 +991,8 @@ export function bindStudentReportEvents(opts = {}) {
         tahun_pelajaran: tahun,
         semester,
         kelas,
-        mata_pelajaran: mapel
+        mata_pelajaran: mapel,
+        allow_partial_score: Boolean(ui.previewIncomplete)
       };
       const resCfg = await saveReportCardConfig(cfgToSave);
       const resEnt = await saveReportCardEntriesBatch({
@@ -931,10 +1003,8 @@ export function bindStudentReportEvents(opts = {}) {
         entriesMap: ui.draftEntries
       });
 
-      ui.dirty = false;
+      resetReportDraftFromSaved(scope, ui);
       ui.lastSavedAt = new Date().toISOString();
-      ui.draftEntries = {};
-      ui.draftConfig = { ...resCfg.config };
 
       if (resCfg.syncedRemote && resEnt.syncedRemote) {
         showToast("Laporan Hasil Belajar berhasil disimpan ke server SAPA.", "success");

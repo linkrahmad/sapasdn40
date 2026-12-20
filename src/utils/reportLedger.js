@@ -6,68 +6,44 @@ import {
   computeStudentReportData,
   getStoredReportConfigs,
   normalizeSemesterKey,
-  normalizeSemesterTitle,
-  roundHalfUp
+  normalizeSemesterTitle
 } from "./reportCard.js";
+import {
+  CANONICAL_LEDGER_SUBJECTS,
+  normalizeTahunPelajaran,
+  normalizeSemester,
+  normalizeKelasKey,
+  normalizeMapelKey,
+  extractStudentNisn,
+  extractStudentNis,
+  matchStudentRecord,
+  stableSerialize
+} from "./reportKeys.js";
 import { getResolvedPrintSignatureContext } from "../services/printIdentityService.js";
 
 const LEDGER_CONFIG_LS_KEY = storageKey("report_card_ledger_configs_v1");
 const LEDGER_OVERRIDES_LS_KEY = storageKey("report_card_ledger_overrides_v1");
 
-/**
- * Pemetaan kode kanonik mata pelajaran sesuai REKAP Nilai Rapor_2.xlsx dan master SAPA.
- */
-export const CANONICAL_LEDGER_SUBJECTS = [
-  { code: "PAIBD", full: "Pendidikan Agama Islam dan Budi Pekerti", aliases: ["PENDIDIKAN AGAMA ISLAM", "PENDIDIKAN AGAMA ISLAM DAN BUDI PEKERTI", "PAI", "PAIBP", "PAIBD"] },
-  { code: "PP", full: "Pendidikan Pancasila", aliases: ["PENDIDIKAN PANCASILA", "PP", "PPKN", "PANCASILA", "PENDIDIKAN PANCASILA DAN KEWARGANEGARAAN"] },
-  { code: "BIND", full: "Bahasa Indonesia", aliases: ["BAHASA INDONESIA", "BIND", "B. INDONESIA", "B INDONESIA"] },
-  { code: "MTK", full: "Matematika", aliases: ["MATEMATIKA", "MTK"] },
-  { code: "IPAS", full: "Ilmu Pengetahuan Alam dan Sosial", aliases: ["IPAS", "ILMU PENGETAHUAN ALAM DAN SOSIAL"] },
-  { code: "PJOK", full: "Pendidikan Jasmani, Olahraga, dan Kesehatan", aliases: ["PJOK", "PENDIDIKAN JASMANI OLAHRAGA DAN KESEHATAN", "PENDIDIKAN JASMANI, OLAHRAGA, DAN KESEHATAN", "PENJASKES"] },
-  { code: "SR", full: "Seni Rupa", aliases: ["SENI RUPA", "SR", "SENI", "SENI MUSIK", "SENI BUDAYA", "SBDP"] },
-  { code: "BING", full: "Bahasa Inggris", aliases: ["BAHASA INGGRIS", "BING", "B. INGGRIS", "B INGGRIS"] },
-  { code: "BA", full: "Bahasa Aceh", aliases: ["BAHASA ACEH", "BA", "B.ACEH", "B. ACEH", "B ACEH"] }
-];
+export { CANONICAL_LEDGER_SUBJECTS };
 
 export function resolveCanonicalSubjectCode(subjectName, subjectsMaster = []) {
-  const upper = String(subjectName || "").trim().toUpperCase();
-  if (!upper || upper === "LAINNYA (ISI MANUAL)") return null;
-
-  for (const def of CANONICAL_LEDGER_SUBJECTS) {
-    if (def.code === upper || def.aliases.includes(upper)) {
-      return { code: def.code, full: def.full, canonical: true };
-    }
-  }
-
-  const found = (subjectsMaster || []).find(
-    (s) => String(s.nama_mapel || "").trim().toUpperCase() === upper || String(s.kode_mapel || "").trim().toUpperCase() === upper
-  );
-  if (found) {
-    const k = String(found.kode_mapel || "").trim().toUpperCase();
-    for (const def of CANONICAL_LEDGER_SUBJECTS) {
-      if (def.code === k || def.aliases.includes(k)) {
-        return { code: def.code, full: found.nama_mapel || def.full, canonical: true };
-      }
-    }
-    const fallbackCode = k || upper.split(/\s+/).map((w) => w[0]).join("").slice(0, 6) || upper;
-    return { code: fallbackCode, full: found.nama_mapel || upper, canonical: false };
-  }
-
-  const short = upper.split(/\s+/).map((w) => w[0]).join("").slice(0, 6) || upper;
-  return { code: short, full: subjectName, canonical: false };
+  const info = normalizeMapelKey(subjectName, subjectsMaster);
+  if (!info.key) return null;
+  return { code: info.code, full: info.name, canonical: true };
 }
 
-export function buildLedgerScopeKey({ tahunPelajaran, semester, kelas }) {
+export function buildLedgerScopeKey({ tahunPelajaran, semester, kelas }, dataSource = null) {
+  const ds = dataSource || state.data || {};
   return [
-    String(tahunPelajaran || "2026/2027").trim(),
-    normalizeSemesterKey(semester),
-    String(kelas || "").trim()
+    normalizeTahunPelajaran(tahunPelajaran),
+    normalizeSemester(semester),
+    normalizeKelasKey(kelas, ds.classes)
   ].join("||");
 }
 
-export function buildLedgerOverrideKey({ tahunPelajaran, semester, kelas, studentId }) {
+export function buildLedgerOverrideKey({ tahunPelajaran, semester, kelas, studentId }, dataSource = null) {
   return [
-    buildLedgerScopeKey({ tahunPelajaran, semester, kelas }),
+    buildLedgerScopeKey({ tahunPelajaran, semester, kelas }, dataSource),
     String(studentId || "").trim()
   ].join("||");
 }
@@ -89,23 +65,25 @@ function writeLocalArray(key, arr) {
   } catch (_) {}
 }
 
-export function getStoredLedgerConfigs() {
-  const mem = Array.isArray(state.data.report_card_ledger_configs) ? state.data.report_card_ledger_configs : [];
+export function getStoredLedgerConfigs(dataSource = null) {
+  const ds = dataSource || state.data || {};
+  const mem = Array.isArray(ds.report_card_ledger_configs) ? ds.report_card_ledger_configs : [];
   const loc = readLocalArray(LEDGER_CONFIG_LS_KEY);
   const map = new Map();
   loc.forEach((c) => {
     if (!c) return;
-    map.set(buildLedgerScopeKey({ tahunPelajaran: c.tahun_pelajaran, semester: c.semester, kelas: c.kelas }), c);
+    map.set(buildLedgerScopeKey({ tahunPelajaran: c.tahun_pelajaran, semester: c.semester, kelas: c.kelas }, ds), c);
   });
   mem.forEach((c) => {
     if (!c) return;
-    map.set(buildLedgerScopeKey({ tahunPelajaran: c.tahun_pelajaran, semester: c.semester, kelas: c.kelas }), c);
+    map.set(buildLedgerScopeKey({ tahunPelajaran: c.tahun_pelajaran, semester: c.semester, kelas: c.kelas }, ds), c);
   });
   return Array.from(map.values());
 }
 
-export function getStoredLedgerOverrides() {
-  const mem = Array.isArray(state.data.report_card_ledger_overrides) ? state.data.report_card_ledger_overrides : [];
+export function getStoredLedgerOverrides(dataSource = null) {
+  const ds = dataSource || state.data || {};
+  const mem = Array.isArray(ds.report_card_ledger_overrides) ? ds.report_card_ledger_overrides : [];
   const loc = readLocalArray(LEDGER_OVERRIDES_LS_KEY);
   const map = new Map();
   loc.forEach((o) => {
@@ -116,7 +94,7 @@ export function getStoredLedgerOverrides() {
         semester: o.semester,
         kelas: o.kelas,
         studentId: o.student_id
-      }),
+      }, ds),
       o
     );
   });
@@ -128,7 +106,7 @@ export function getStoredLedgerOverrides() {
         semester: o.semester,
         kelas: o.kelas,
         studentId: o.student_id
-      }),
+      }, ds),
       o
     );
   });
@@ -152,7 +130,7 @@ export function getDefaultLedgerConfig({ tahunPelajaran, semester, kelas } = {})
   }
 
   return {
-    tahun_pelajaran: String(tahunPelajaran || "2026/2027").trim(),
+    tahun_pelajaran: normalizeTahunPelajaran(tahunPelajaran),
     semester: normalizeSemesterKey(semester),
     kelas: cleanKelas,
     rank_basis: "rata_rata",
@@ -171,15 +149,19 @@ export function getDefaultLedgerConfig({ tahunPelajaran, semester, kelas } = {})
   };
 }
 
-export function getLedgerConfig({ tahunPelajaran, semester, kelas }) {
-  const key = buildLedgerScopeKey({ tahunPelajaran, semester, kelas });
-  const found = getStoredLedgerConfigs().find(
+export function getLedgerConfig({ tahunPelajaran, semester, kelas }, dataSource = null) {
+  const ds = dataSource || state.data || {};
+  const key = buildLedgerScopeKey({ tahunPelajaran, semester, kelas }, ds);
+  const found = getStoredLedgerConfigs(ds).find(
     (c) =>
-      buildLedgerScopeKey({
-        tahunPelajaran: c.tahun_pelajaran,
-        semester: c.semester,
-        kelas: c.kelas
-      }) === key
+      buildLedgerScopeKey(
+        {
+          tahunPelajaran: c.tahun_pelajaran,
+          semester: c.semester,
+          kelas: c.kelas
+        },
+        ds
+      ) === key
   );
   const def = getDefaultLedgerConfig({ tahunPelajaran, semester, kelas });
   if (!found) return def;
@@ -190,9 +172,83 @@ export function getLedgerConfig({ tahunPelajaran, semester, kelas }) {
   };
 }
 
+export function getSavedLedgerOverridesMapForScope({ tahunPelajaran, semester, kelas }, dataSource = null) {
+  const ds = dataSource || state.data || {};
+  const scopeKey = buildLedgerScopeKey({ tahunPelajaran, semester, kelas }, ds);
+  const map = {};
+  getStoredLedgerOverrides(ds).forEach((o) => {
+    const oScope = buildLedgerScopeKey({
+      tahunPelajaran: o.tahun_pelajaran,
+      semester: o.semester,
+      kelas: o.kelas
+    }, ds);
+    if (oScope !== scopeKey) return;
+    const sid = String(o.student_id || "").trim();
+    if (!sid) return;
+    const sOv = parseNonNegIntOrNull(o.sakit_override);
+    const iOv = parseNonNegIntOrNull(o.izin_override);
+    const aOv = parseNonNegIntOrNull(o.alpa_override);
+    const nisnOv = String(o.nisn_override || "").trim();
+    const nisOv = String(o.nis_override || "").trim();
+    if (sOv !== null || iOv !== null || aOv !== null || nisnOv || nisOv) {
+      map[sid] = {
+        sakit_override: sOv,
+        izin_override: iOv,
+        alpa_override: aOv,
+        nisn_override: nisnOv,
+        nis_override: nisOv
+      };
+    }
+  });
+  return map;
+}
+
+export function buildLedgerBaselineSnapshot({ config, overridesMap = {} } = {}) {
+  const c = config || {};
+  const cleanConfig = {
+    rank_basis: c.rank_basis === "jumlah" ? "jumlah" : "rata_rata",
+    school_label: String(c.school_label || "").trim(),
+    kelas_label: String(c.kelas_label || "").trim(),
+    nama_kepsek: String(c.nama_kepsek || "").trim(),
+    nip_kepsek: String(c.nip_kepsek || "").trim(),
+    jabatan_wali: String(c.jabatan_wali || "").trim(),
+    nama_wali: String(c.nama_wali || "").trim(),
+    nip_wali: String(c.nip_wali || "").trim(),
+    tempat_cetak: String(c.tempat_cetak || "").trim(),
+    tanggal_cetak_iso: String(c.tanggal_cetak_iso || "").slice(0, 10)
+  };
+  const cleanOverrides = {};
+  Object.keys(overridesMap || {})
+    .sort()
+    .forEach((sid) => {
+      const o = overridesMap[sid];
+      if (!o) return;
+      const s = parseNonNegIntOrNull(o.sakit_override);
+      const i = parseNonNegIntOrNull(o.izin_override);
+      const a = parseNonNegIntOrNull(o.alpa_override);
+      const nisn = String(o.nisn_override || "").trim();
+      const nis = String(o.nis_override || "").trim();
+      if (s !== null || i !== null || a !== null || nisn || nis) {
+        cleanOverrides[String(sid).trim()] = {
+          sakit_override: s,
+          izin_override: i,
+          alpa_override: a,
+          nisn_override: nisn,
+          nis_override: nis
+        };
+      }
+    });
+  return stableSerialize({ config: cleanConfig, overrides: cleanOverrides });
+}
+
+export function isLedgerDirty(baselineSnapshot, currentParams) {
+  if (!baselineSnapshot) return false;
+  return buildLedgerBaselineSnapshot(currentParams) !== baselineSnapshot;
+}
+
 export async function saveLedgerConfig(configObj) {
   const clean = {
-    tahun_pelajaran: String(configObj.tahun_pelajaran || "2026/2027").trim(),
+    tahun_pelajaran: normalizeTahunPelajaran(configObj.tahun_pelajaran),
     semester: normalizeSemesterKey(configObj.semester),
     kelas: String(configObj.kelas || "").trim(),
     rank_basis: configObj.rank_basis === "jumlah" ? "jumlah" : "rata_rata",
@@ -267,6 +323,7 @@ function parseNonNegIntOrNull(val) {
 }
 
 export async function saveLedgerOverridesBatch({ tahunPelajaran, semester, kelas, overridesMap = {} }) {
+  const normTahun = normalizeTahunPelajaran(tahunPelajaran);
   const normSem = normalizeSemesterKey(semester);
   const nowIso = new Date().toISOString();
   const actor = state.session?.profile?.nama_lengkap || "Admin/Guru";
@@ -278,7 +335,7 @@ export async function saveLedgerOverridesBatch({ tahunPelajaran, semester, kelas
   Object.entries(overridesMap || {}).forEach(([studentId, draft]) => {
     if (!studentId || !draft) return;
     const sid = String(studentId).trim();
-    const oKey = buildLedgerOverrideKey({ tahunPelajaran, semester: normSem, kelas, studentId: sid });
+    const oKey = buildLedgerOverrideKey({ tahunPelajaran: normTahun, semester: normSem, kelas, studentId: sid });
     const existing = state.data.report_card_ledger_overrides.find(
       (e) =>
         buildLedgerOverrideKey({
@@ -306,7 +363,7 @@ export async function saveLedgerOverridesBatch({ tahunPelajaran, semester, kelas
     if (history.length > 20) history.length = 20;
 
     const row = {
-      tahun_pelajaran: String(tahunPelajaran || "2026/2027").trim(),
+      tahun_pelajaran: normTahun,
       semester: normSem,
       kelas: String(kelas || "").trim(),
       student_id: sid,
@@ -399,7 +456,7 @@ export async function saveLedgerOverridesBatch({ tahunPelajaran, semester, kelas
 
 function isDateInSemesterScope(tanggalIso, tahunPelajaran, semester) {
   const t = String(tanggalIso || "").slice(0, 10);
-  const mYear = String(tahunPelajaran || "").match(/^(\d{4})\s*\/\s*(\d{4})$/);
+  const mYear = normalizeTahunPelajaran(tahunPelajaran).match(/^(\d{4})\/(\d{4})$/);
   if (!t || !mYear) return true;
   const startYear = Number(mYear[1]);
   const endYear = Number(mYear[2]);
@@ -407,7 +464,7 @@ function isDateInSemesterScope(tanggalIso, tahunPelajaran, semester) {
   if (!dt) return true;
   const yr = Number(dt[1]);
   const mo = Number(dt[2]);
-  const isGenap = normalizeSemesterTitle(semester) === "GENAP";
+  const isGenap = normalizeSemester(semester) === "GENAP";
   if (isGenap) {
     return yr === endYear && mo >= 1 && mo <= 6;
   }
@@ -418,18 +475,20 @@ function isDateInSemesterScope(tanggalIso, tahunPelajaran, semester) {
  * Menghitung jumlah Sakit, Izin, Alpa otomatis dari absensi harian kelas
  * (deduplikasi 1 status per (student_id, tanggal)), terisolasi dari Laporan Hasil Belajar Murid.
  */
-export function computeAutoAbsenceCounts({ studentId, kelas, semester, tahunPelajaran, attendanceRecords = [] }) {
+export function computeAutoAbsenceCounts({ studentId, kelas, semester, tahunPelajaran, attendanceRecords = [], classesMaster = null }) {
   const sid = String(studentId || "").trim();
-  const targetKelas = String(kelas || "").trim();
+  const targetKelasKey = normalizeKelasKey(kelas, classesMaster || state.data?.classes);
 
   const dailyRecords = (attendanceRecords || []).filter((r) => {
     if (!r || String(r.student_id || "").trim() !== sid) return false;
-    if (targetKelas && r.kelas && String(r.kelas).trim() !== targetKelas) return false;
+    if (targetKelasKey && r.kelas) {
+      const recKelasKey = normalizeKelasKey(r.kelas, classesMaster || state.data?.classes);
+      if (recKelasKey && recKelasKey !== targetKelasKey) return false;
+    }
     if (String(r.mata_pelajaran || "").trim() !== "") return false;
     return true;
   });
 
-  // Prioritaskan filter jendela tanggal semester jika ada catatan pada semester tersebut
   const scoped = dailyRecords.filter((r) => isDateInSemesterScope(r.tanggal, tahunPelajaran, semester));
   const targetList = scoped.length > 0 ? scoped : dailyRecords;
 
@@ -462,58 +521,67 @@ export function computeAutoAbsenceCounts({ studentId, kelas, semester, tahunPela
 }
 
 /**
- * Menyusun kolom mata pelajaran kanonik untuk leger & memetakan masing-masing ke nama mapel persis di SAPA
- * agar pemanggilan computeStudentReportData() 100% akurat & single source of truth.
+ * Menyusun kolom mata pelajaran kanonik untuk leger (termasuk KKA & seluruh mapel master SAPA)
+ * agar selalu tepat sasaran ke computeStudentReportData() milik Laporan Hasil Belajar Murid.
  */
 export function buildLedgerSubjectColumns({ kelas, semester, tahunPelajaran, dataSource = null }) {
-  const ds = dataSource || state.data;
+  const ds = dataSource || state.data || {};
   const masterSubjects = Array.isArray(ds.subjects) ? ds.subjects : [];
   const assessments = Array.isArray(ds.assessments) ? ds.assessments : [];
-  const configs = getStoredReportConfigs().filter(
+  const normKelas = normalizeKelasKey(kelas, ds.classes);
+  const normSem = normalizeSemester(semester);
+  const normTahun = normalizeTahunPelajaran(tahunPelajaran);
+
+  const configs = getStoredReportConfigs(ds).filter(
     (c) =>
-      String(c.kelas || "").trim() === String(kelas || "").trim() &&
-      normalizeSemesterKey(c.semester) === normalizeSemesterKey(semester) &&
-      String(c.tahun_pelajaran || "").trim() === String(tahunPelajaran || "").trim()
+      (!normKelas || normalizeKelasKey(c.kelas, ds.classes) === normKelas) &&
+      normalizeSemester(c.semester) === normSem &&
+      normalizeTahunPelajaran(c.tahun_pelajaran) === normTahun
   );
 
-  const candidatesByCode = new Map();
-  const addCandidate = (rawName) => {
-    const upper = String(rawName || "").trim().toUpperCase();
-    if (!upper || upper === "LAINNYA (ISI MANUAL)") return;
-    const resolved = resolveCanonicalSubjectCode(upper, masterSubjects);
-    if (!resolved) return;
-    if (!candidatesByCode.has(resolved.code)) {
-      candidatesByCode.set(resolved.code, {
-        code: resolved.code,
-        full: resolved.full,
-        candidates: []
+  const mapByCode = new Map();
+  const registerSubject = (rawName, mapelObj = null) => {
+    const info = normalizeMapelKey(mapelObj || rawName, masterSubjects);
+    if (!info.key) return;
+    if (!mapByCode.has(info.code)) {
+      mapByCode.set(info.code, {
+        code: info.code,
+        mapelId: info.mapelId || "",
+        full: info.name,
+        primaryName: info.name,
+        aliases: [...info.aliases]
       });
+    } else {
+      const existing = mapByCode.get(info.code);
+      if (!existing.mapelId && info.mapelId) existing.mapelId = info.mapelId;
+      info.aliases.forEach((al) => {
+        if (!existing.aliases.includes(al)) existing.aliases.push(al);
+      });
+      const rawUp = String(rawName || "").trim().toUpperCase();
+      if (rawUp && !existing.aliases.includes(rawUp)) existing.aliases.push(rawUp);
     }
-    const entry = candidatesByCode.get(resolved.code);
-    if (!entry.candidates.includes(upper)) entry.candidates.push(upper);
   };
 
-  masterSubjects.forEach((s) => addCandidate(s.nama_mapel));
-  configs.forEach((c) => addCandidate(c.mata_pelajaran));
-  assessments.forEach((a) => addCandidate(a.mata_pelajaran));
-
-  const cols = CANONICAL_LEDGER_SUBJECTS.map((def) => {
-    const hit = candidatesByCode.get(def.code);
-    return {
-      code: def.code,
-      full: hit?.full || def.full,
-      candidates: hit?.candidates || def.aliases
-    };
-  });
-
-  // Tambahkan mapel ekstra di luar 9 mapel kanonik bila ada di master/asesmen aktif
-  candidatesByCode.forEach((val, code) => {
-    if (!CANONICAL_LEDGER_SUBJECTS.some((d) => d.code === code)) {
-      cols.push(val);
+  // Urutkan 10 mapel kanonik terlebih dahulu (PAIBD, PP, BIND, MTK, IPAS, PJOK, SR, BING, BA, KKA)
+  const core9Codes = ["PAIBD", "PP", "BIND", "MTK", "IPAS", "PJOK", "SR", "BING", "BA"];
+  core9Codes.forEach((code) => {
+    const def = CANONICAL_LEDGER_SUBJECTS.find((d) => d.code === code);
+    if (def) {
+      mapByCode.set(def.code, {
+        code: def.code,
+        mapelId: "",
+        full: def.full,
+        primaryName: def.full.toUpperCase(),
+        aliases: [...def.aliases]
+      });
     }
   });
 
-  return cols;
+  masterSubjects.forEach((s) => registerSubject(s.nama_mapel, s));
+  configs.forEach((c) => registerSubject(c.mata_pelajaran));
+  assessments.forEach((a) => registerSubject(a.mata_pelajaran));
+
+  return Array.from(mapByCode.values());
 }
 
 /**
@@ -528,58 +596,54 @@ export function computeReportLedgerData({
   draftOverrides = null,
   dataSource = null
 }) {
-  const ds = dataSource || state.data;
+  const ds = dataSource || state.data || {};
   const normSem = normalizeSemesterKey(semester);
-  const storedCfg = getLedgerConfig({ tahunPelajaran, semester: normSem, kelas });
+  const normTahun = normalizeTahunPelajaran(tahunPelajaran);
+  const normKelas = normalizeKelasKey(kelas, ds.classes);
+  const storedCfg = getLedgerConfig({ tahunPelajaran: normTahun, semester: normSem, kelas }, ds);
   const config = configOverride ? { ...storedCfg, ...configOverride } : storedCfg;
 
   const subjectCols = buildLedgerSubjectColumns({
     kelas,
     semester: normSem,
-    tahunPelajaran,
+    tahunPelajaran: normTahun,
     dataSource: ds
   });
 
   const students = (ds.students || [])
-    .filter((s) => isStudentActive(s) && (!kelas || s.kelas === kelas))
+    .filter((s) => isStudentActive(s) && (!normKelas || normalizeKelasKey(s.kelas, ds.classes) === normKelas))
     .sort((a, b) => String(a.nama_lengkap || "").localeCompare(String(b.nama_lengkap || ""), "id"));
 
-  // Hitung report data per kolom mapel menggunakan computeStudentReportData() (Single Source of Truth)
+  // Single Source of Truth: panggil computeStudentReportData() per mapel dengan isolasi try/catch
   const reportByColCode = new Map();
   subjectCols.forEach((col) => {
-    // Pilih kandidat mata_pelajaran yang punya konfigurasi/data paling lengkap agar matching tepat
-    let chosenReport = null;
-    for (const candidateName of col.candidates) {
+    try {
+      const targetSubjectName = col.primaryName || col.full || col.code;
       const rep = computeStudentReportData({
         kelas,
-        mataPelajaran: candidateName,
+        mataPelajaran: targetSubjectName,
         semester: normSem,
-        tahunPelajaran,
+        tahunPelajaran: normTahun,
         dataSource: ds
       });
-      const hasAnyValue = rep.rows.some(
-        (r) => r.nilaiRapor !== null || r.avgSlm !== null || r.sts !== null || r.sas !== null || r.sikap !== null
-      );
-      if (hasAnyValue) {
-        chosenReport = {
-          subjectName: candidateName,
-          report: rep
-        };
-        break;
+      reportByColCode.set(col.code, {
+        subjectName: targetSubjectName,
+        report: rep,
+        error: null
+      });
+    } catch (err) {
+      if (typeof console !== "undefined" && typeof console.warn === "function") {
+        console.warn("[Rekap Nilai Rapor] Gagal menghitung mapel", col.code, err);
       }
-      if (!chosenReport) {
-        chosenReport = {
-          subjectName: candidateName,
-          report: rep
-        };
-      }
-    }
-    if (chosenReport) {
-      reportByColCode.set(col.code, chosenReport);
+      reportByColCode.set(col.code, {
+        subjectName: col.full || col.code,
+        report: null,
+        error: err?.message || "Gagal memuat mapel"
+      });
     }
   });
 
-  const storedOverrides = getStoredLedgerOverrides();
+  const storedOverrides = getStoredLedgerOverrides(ds);
   const attendanceRecords = Array.isArray(ds.attendance) ? ds.attendance : [];
 
   const rows = students.map((stu, idx) => {
@@ -604,31 +668,31 @@ export function computeReportLedgerData({
         sts: repRow?.sts ?? null,
         sas: repRow?.sas ?? null,
         sikap: repRow?.sikap ?? null,
-        kehadiran: repRow?.kehadiran ?? null
+        kehadiran: repRow?.kehadiran ?? null,
+        error: holder?.error || null
       };
     });
 
     const totalSum = validCount > 0 ? jumlah : null;
     const avgScore = validCount > 0 ? Math.round((jumlah / validCount) * 10) / 10 : null;
 
-    const oKey = buildLedgerOverrideKey({ tahunPelajaran, semester: normSem, kelas, studentId: stu.id });
-    const storedOv = storedOverrides.find(
-      (o) =>
-        buildLedgerOverrideKey({
-          tahunPelajaran: o.tahun_pelajaran,
-          semester: o.semester,
-          kelas: o.kelas,
-          studentId: o.student_id
-        }) === oKey
-    );
+    const targetScopeKey = buildLedgerScopeKey({ tahunPelajaran: normTahun, semester: normSem, kelas }, ds);
+    const storedOv = storedOverrides.find((o) => {
+      const oScope = buildLedgerScopeKey(
+        { tahunPelajaran: o.tahun_pelajaran, semester: o.semester, kelas: o.kelas },
+        ds
+      );
+      return oScope === targetScopeKey && matchStudentRecord(o, stu);
+    });
     const draftOv = draftOverrides && draftOverrides[stu.id] ? draftOverrides[stu.id] : null;
 
     const autoAbs = computeAutoAbsenceCounts({
       studentId: stu.id,
       kelas,
       semester: normSem,
-      tahunPelajaran,
-      attendanceRecords
+      tahunPelajaran: normTahun,
+      attendanceRecords,
+      classesMaster: ds.classes
     });
 
     const effSakitOv =
@@ -648,11 +712,11 @@ export function computeReportLedgerData({
 
     const nisn =
       (draftOv && "nisn_override" in draftOv ? draftOv.nisn_override : storedOv?.nisn_override) ||
-      stu.nisn ||
+      extractStudentNisn(stu) ||
       "";
     const nis =
       (draftOv && "nis_override" in draftOv ? draftOv.nis_override : storedOv?.nis_override) ||
-      stu.nis ||
+      extractStudentNis(stu) ||
       "";
 
     return {
@@ -675,7 +739,6 @@ export function computeReportLedgerData({
     };
   });
 
-  // Ranking kompetisi (1, 1, 3) berdasarkan rata_rata (default) atau jumlah
   const rankBasis = config.rank_basis === "jumlah" ? "jumlah" : "rata_rata";
   const rankable = rows
     .filter((r) => (rankBasis === "jumlah" ? r.jumlah !== null : r.rataRata !== null))
@@ -696,7 +759,6 @@ export function computeReportLedgerData({
     r.rank = lastRank;
   });
 
-  // Footer: mapel = AVERAGE, JUMLAH = AVERAGE (bukan SUM!), RATA-RATA = AVERAGE, Ketidakhadiran = SUM
   const calcAvg = (getter) => {
     const vals = rows.map(getter).filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)));
     if (vals.length === 0) return null;

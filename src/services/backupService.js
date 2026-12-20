@@ -79,7 +79,7 @@ const RESTORE_COLUMN_ALLOWLIST = {
     "id", "tahun_pelajaran", "semester", "kelas", "mata_pelajaran",
     "kktp", "batas_layak", "batas_mahir",
     "bobot_slm", "bobot_sts", "bobot_sas", "bobot_kehadiran", "bobot_sikap",
-    "normalize_weights", "attendance_mode", "slm_order_json", "print_meta_json",
+    "normalize_weights", "allow_partial_score", "attendance_mode", "slm_order_json", "print_meta_json",
     "updated_by", "created_at", "updated_at"
   ]),
   report_card_entries: new Set([

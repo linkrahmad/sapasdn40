@@ -10,6 +10,9 @@ import {
 import {
   computeReportLedgerData,
   getLedgerConfig,
+  getSavedLedgerOverridesMapForScope,
+  buildLedgerBaselineSnapshot,
+  isLedgerDirty,
   saveLedgerConfig,
   saveLedgerOverridesBatch,
   buildLedgerScopeKey
@@ -36,16 +39,56 @@ function getLedgerUiState() {
   if (!state.modals) state.modals = {};
   if (!state.modals.reportLedgerUi) {
     state.modals.reportLedgerUi = {
+      scopeKey: "",
+      loadedSyncAt: null,
+      baselineSnapshot: "",
       draftConfig: null,
       draftOverrides: {},
       dirty: false,
       saving: false,
+      refreshing: false,
       lastSavedAt: null,
-      metaPanelOpen: false,
-      scopeKey: ""
+      metaPanelOpen: false
     };
   }
   return state.modals.reportLedgerUi;
+}
+
+function getMergedEffectiveOverridesMap(scope, draftOverrides = {}) {
+  const saved = getSavedLedgerOverridesMapForScope(scope);
+  const merged = { ...saved };
+  Object.entries(draftOverrides || {}).forEach(([sid, val]) => {
+    if (!sid || !val) return;
+    merged[sid] = {
+      ...(merged[sid] || {}),
+      ...val
+    };
+  });
+  return merged;
+}
+
+function syncLedgerDirtyFlag(scope) {
+  const ui = getLedgerUiState();
+  const merged = getMergedEffectiveOverridesMap(scope, ui.draftOverrides);
+  ui.dirty = isLedgerDirty(ui.baselineSnapshot, {
+    config: ui.draftConfig,
+    overridesMap: merged
+  });
+  return ui.dirty;
+}
+
+function resetLedgerDraftFromSaved(scope, ui) {
+  const cfg = getLedgerConfig(scope);
+  const savedOv = getSavedLedgerOverridesMapForScope(scope);
+  ui.scopeKey = buildLedgerScopeKey(scope);
+  ui.loadedSyncAt = state.lastSyncAt || null;
+  ui.draftConfig = { ...cfg };
+  ui.draftOverrides = {};
+  ui.baselineSnapshot = buildLedgerBaselineSnapshot({
+    config: cfg,
+    overridesMap: savedOv
+  });
+  ui.dirty = false;
 }
 
 function resolveLedgerScope() {
@@ -64,21 +107,30 @@ function resolveLedgerScope() {
   state.filters.ledgerSemester = semester;
   state.filters.ledgerClass = kelas;
 
-  const scopeKey = buildLedgerScopeKey({ tahunPelajaran: tahun, semester, kelas });
+  const scope = { tahunPelajaran: tahun, semester, kelas };
+  const scopeKey = buildLedgerScopeKey(scope);
   const ui = getLedgerUiState();
-  if (!ui.draftConfig || ui.scopeKey !== scopeKey) {
-    ui.scopeKey = scopeKey;
-    ui.draftConfig = { ...getLedgerConfig({ tahunPelajaran: tahun, semester, kelas }) };
-    ui.draftOverrides = {};
-    ui.dirty = false;
+
+  const needsInitialHydration = !ui.draftConfig || ui.scopeKey !== scopeKey;
+  const needsPostSyncRefresh =
+    !ui.dirty && state.lastSyncAt && ui.loadedSyncAt !== state.lastSyncAt;
+
+  if (needsInitialHydration || needsPostSyncRefresh) {
+    resetLedgerDraftFromSaved(scope, ui);
   }
 
-  return { tahun, semester, kelas, scopeKey, allowedClasses, years };
+  return { tahun, semester, kelas, scope, scopeKey, allowedClasses, years };
+}
+
+function renderLedgerDirtyPillHtml(isDirty) {
+  if (!isDirty) return "";
+  return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">● Perubahan belum disimpan</span>`;
 }
 
 export function renderReportLedgerPage() {
   const { tahun, semester, kelas, allowedClasses, years } = resolveLedgerScope();
   const ui = getLedgerUiState();
+  const isInitialLoading = Boolean(state.syncing && !state.lastSyncAt && state.data.students.length === 0);
 
   const ledger = computeReportLedgerData({
     kelas,
@@ -109,11 +161,9 @@ export function renderReportLedgerPage() {
           <div>
             <div class="flex items-center gap-2 flex-wrap">
               <h2 class="text-lg font-extrabold text-slate-900">Rekap Nilai Rapor (Leger Kelas)</h2>
-              <span data-rl-dirty-pill class="${ui.dirty ? "" : "hidden "}inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                ● Perubahan belum disimpan
-              </span>
+              <span data-rl-dirty-slot>${renderLedgerDirtyPillHtml(ui.dirty)}</span>
               ${
-                lastSavedText
+                lastSavedText && !ui.dirty
                   ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Tersimpan ${escapeHtml(lastSavedText)}</span>`
                   : ""
               }
@@ -121,13 +171,13 @@ export function renderReportLedgerPage() {
             <p class="text-xs text-slate-500 mt-0.5">Nilai tiap mata pelajaran tersinkron otomatis dari <strong>Laporan Hasil Belajar Murid</strong> (read-only). Ketidakhadiran mendukung input manual terisolasi tanpa mengubah nilai mapel maupun absensi harian.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <button id="btnRlRefresh" type="button" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Segarkan Data
+            <button id="btnRlRefresh" type="button" ${ui.refreshing || state.syncing ? "disabled" : ""} class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 ${ui.refreshing || state.syncing ? "animate-spin" : ""}"></i> ${ui.refreshing ? "Memuat..." : "Segarkan Data"}
             </button>
             <button id="btnRlToggleMeta" type="button" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
               <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i> Metadata Cetak
             </button>
-            <button id="btnRlSaveAll" type="button" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm">
+            <button id="btnRlSaveAll" type="button" ${ui.saving ? "disabled" : ""} class="sapa-rc-btn-primary px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition">
               <i data-lucide="save" class="w-3.5 h-3.5"></i> ${ui.saving ? "Menyimpan..." : "Simpan Perubahan"}
             </button>
           </div>
@@ -160,9 +210,17 @@ export function renderReportLedgerPage() {
             </div>
             <div>
               <label class="block text-[11px] font-bold text-slate-500 mb-1">Dasar Ranking</label>
-              <div class="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5">
-                <button type="button" data-rl-rank-basis="rata_rata" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${cfg.rank_basis === "rata_rata" ? "bg-brand-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"}">Rata-rata</button>
-                <button type="button" data-rl-rank-basis="jumlah" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${cfg.rank_basis === "jumlah" ? "bg-brand-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"}">Jumlah</button>
+              <div class="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 sapa-rl-rank-group">
+                <button type="button" data-rl-rank-basis="rata_rata" class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition ${
+                  cfg.rank_basis === "rata_rata"
+                    ? "sapa-rl-rank-active bg-[#2563EB] text-white shadow-xs"
+                    : "sapa-rl-rank-inactive bg-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-200/70"
+                }">Rata-rata</button>
+                <button type="button" data-rl-rank-basis="jumlah" class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition ${
+                  cfg.rank_basis === "jumlah"
+                    ? "sapa-rl-rank-active bg-[#2563EB] text-white shadow-xs"
+                    : "sapa-rl-rank-inactive bg-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-200/70"
+                }">Jumlah</button>
               </div>
             </div>
           </div>
@@ -184,7 +242,7 @@ export function renderReportLedgerPage() {
         </div>
 
         <!-- Panel Sunting Metadata Cetak -->
-        <div id="rlMetaPanel" class="${ui.metaPanelOpen ? "" : "hidden "}p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div id="rlMetaPanel" class="${ui.metaPanelOpen ? "grid " : "hidden "}p-3.5 rounded-xl bg-slate-50 border border-slate-200 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label class="block text-[11px] font-bold text-slate-600 mb-1">Nama Sekolah (Kop)</label>
             <input type="text" data-rl-meta="school_label" value="${escapeHtml(cfg.school_label)}" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white font-semibold" />
@@ -225,6 +283,12 @@ export function renderReportLedgerPage() {
           </div>
         </div>
       </div>
+
+      ${
+        isInitialLoading
+          ? `<div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-8 text-center text-xs font-semibold text-slate-500">Memuat data Rekap Nilai Rapor dari server SAPA...</div>`
+          : ""
+      }
 
       <!-- Lembar Leger Nilai Rapor (REKAP Nilai Rapor_2.xlsx Layout) -->
       <div id="rlPrintableSheet" class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-6 space-y-4">
@@ -274,10 +338,10 @@ export function renderReportLedgerPage() {
                             <td class="border border-slate-400 px-2 py-1.5 text-center font-semibold text-slate-700">${r.no}</td>
                             <td class="border border-slate-400 px-2.5 py-1.5 font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(r.namaLengkap)}</td>
                             <td class="border border-slate-400 px-1.5 py-1 text-center font-mono text-[11px] text-slate-700">
-                              <input type="text" data-rl-id="${escapeHtml(r.studentId)}" data-rl-field="nisn_override" value="${escapeHtml(r.nisn)}" placeholder="-" class="w-24 px-1 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-brand-400 bg-transparent text-center text-[11px] font-mono" />
+                              <input type="text" data-rl-id="${escapeHtml(r.studentId)}" data-rl-field="nisn_override" value="${escapeHtml(r.nisn)}" placeholder="-" class="w-24 px-1 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-[#2563EB] bg-transparent text-center text-[11px] font-mono" />
                             </td>
                             <td class="border border-slate-400 px-1.5 py-1 text-center font-mono text-[11px] text-slate-700">
-                              <input type="text" data-rl-id="${escapeHtml(r.studentId)}" data-rl-field="nis_override" value="${escapeHtml(r.nis)}" placeholder="-" class="w-16 px-1 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-brand-400 bg-transparent text-center text-[11px] font-mono" />
+                              <input type="text" data-rl-id="${escapeHtml(r.studentId)}" data-rl-field="nis_override" value="${escapeHtml(r.nis)}" placeholder="-" class="w-16 px-1 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-[#2563EB] bg-transparent text-center text-[11px] font-mono" />
                             </td>
                             ${subCols
                               .map((col) => {
@@ -286,7 +350,11 @@ export function renderReportLedgerPage() {
                                 const tip =
                                   val !== null
                                     ? `${col.full}: Nilai Rapor = ${val} (SLM:${det?.avgSlm ?? "-"}, STS:${det?.sts ?? "-"}, SAS:${det?.sas ?? "-"}, Hadir:${det?.kehadiran ?? "-"}, Sikap:${det?.sikap ?? "-"})`
-                                    : `${col.full}: Belum lengkap${det?.missingComponents?.length ? " (" + det.missingComponents.join(", ") + ")" : ""}`;
+                                    : det?.error
+                                      ? `${col.full}: ${det.error}`
+                                      : det?.missingComponents?.length
+                                        ? `${col.full} — Belum lengkap: ${det.missingComponents.join(", ")}`
+                                        : `${col.full} — Belum lengkap`;
                                 return `<td title="${escapeHtml(tip)}" data-rl-score="${escapeHtml(r.studentId)}:${escapeHtml(col.code)}" class="border border-slate-400 px-2 py-1.5 text-center font-semibold ${val !== null ? "text-slate-900" : "text-slate-400"}">${val !== null ? escapeHtml(String(val)) : "-"}</td>`;
                               })
                               .join("")}
@@ -364,8 +432,10 @@ export function renderReportLedgerPage() {
 }
 
 function updateLedgerDomInPlace() {
-  const { tahun, semester, kelas } = resolveLedgerScope();
+  const { tahun, semester, kelas, scope } = resolveLedgerScope();
   const ui = getLedgerUiState();
+  syncLedgerDirtyFlag(scope);
+
   const ledger = computeReportLedgerData({
     kelas,
     semester,
@@ -374,8 +444,8 @@ function updateLedgerDomInPlace() {
     draftOverrides: ui.draftOverrides
   });
 
-  const dirtyPill = document.querySelector("[data-rl-dirty-pill]");
-  if (dirtyPill) dirtyPill.classList.toggle("hidden", !ui.dirty);
+  const dirtySlot = document.querySelector("[data-rl-dirty-slot]");
+  if (dirtySlot) dirtySlot.innerHTML = renderLedgerDirtyPillHtml(ui.dirty);
 
   ledger.rows.forEach((r) => {
     const rk = document.querySelector(`[data-rl-rank="${CSS.escape(r.studentId)}"]`);
@@ -406,6 +476,7 @@ export function bindReportLedgerEvents(opts = {}) {
     }
     state.filters.ledgerTahun = e.target.value;
     ui.draftConfig = null;
+    ui.dirty = false;
     triggerRender();
   });
 
@@ -416,6 +487,7 @@ export function bindReportLedgerEvents(opts = {}) {
     }
     state.filters.ledgerSemester = e.target.value;
     ui.draftConfig = null;
+    ui.dirty = false;
     triggerRender();
   });
 
@@ -426,14 +498,16 @@ export function bindReportLedgerEvents(opts = {}) {
     }
     state.filters.ledgerClass = e.target.value;
     ui.draftConfig = null;
+    ui.dirty = false;
     triggerRender();
   });
 
   document.querySelectorAll("[data-rl-rank-basis]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      const { scope } = resolveLedgerScope();
       const basis = btn.getAttribute("data-rl-rank-basis");
       ui.draftConfig = { ...ui.draftConfig, rank_basis: basis === "jumlah" ? "jumlah" : "rata_rata" };
-      ui.dirty = true;
+      syncLedgerDirtyFlag(scope);
       triggerRender();
     });
   });
@@ -445,11 +519,12 @@ export function bindReportLedgerEvents(opts = {}) {
 
   document.querySelectorAll("[data-rl-meta]").forEach((inp) => {
     inp.addEventListener("input", () => {
+      const { scope } = resolveLedgerScope();
       const field = inp.getAttribute("data-rl-meta");
       ui.draftConfig = { ...ui.draftConfig, [field]: inp.value };
-      ui.dirty = true;
-      const dirtyPill = document.querySelector("[data-rl-dirty-pill]");
-      if (dirtyPill) dirtyPill.classList.remove("hidden");
+      syncLedgerDirtyFlag(scope);
+      const dirtySlot = document.querySelector("[data-rl-dirty-slot]");
+      if (dirtySlot) dirtySlot.innerHTML = renderLedgerDirtyPillHtml(ui.dirty);
     });
   });
 
@@ -467,7 +542,6 @@ export function bindReportLedgerEvents(opts = {}) {
               ? null
               : Math.max(0, Math.floor(Number(raw) || 0))
       };
-      ui.dirty = true;
       updateLedgerDomInPlace();
     });
   });
@@ -475,14 +549,13 @@ export function bindReportLedgerEvents(opts = {}) {
   document.querySelectorAll("[data-rl-reset-abs]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const sid = btn.getAttribute("data-rl-reset-abs");
-      const { tahun, semester, kelas } = resolveLedgerScope();
+      const { tahun, semester, kelas, scope } = resolveLedgerScope();
       ui.draftOverrides[sid] = {
         ...(ui.draftOverrides[sid] || {}),
         sakit_override: null,
         izin_override: null,
         alpa_override: null
       };
-      // Simpan segera agar reset ke otomatis langsung persisten (sesuai alur uji)
       await saveLedgerOverridesBatch({
         tahunPelajaran: tahun,
         semester,
@@ -490,7 +563,7 @@ export function bindReportLedgerEvents(opts = {}) {
         overridesMap: { [sid]: ui.draftOverrides[sid] }
       });
       delete ui.draftOverrides[sid];
-      ui.dirty = Object.keys(ui.draftOverrides).length > 0;
+      syncLedgerDirtyFlag(scope);
       ui.lastSavedAt = new Date().toISOString();
       showToast("Ketidakhadiran murid dikembalikan ke perhitungan otomatis Absensi Murid.", "success");
       triggerRender();
@@ -498,12 +571,22 @@ export function bindReportLedgerEvents(opts = {}) {
   });
 
   document.getElementById("btnRlRefresh")?.addEventListener("click", async () => {
-    await fetchAllData(true, true);
+    ui.refreshing = true;
     triggerRender();
+    try {
+      await fetchAllData(true, { background: false });
+      const { scope } = resolveLedgerScope();
+      if (!ui.dirty) {
+        resetLedgerDraftFromSaved(scope, ui);
+      }
+    } finally {
+      ui.refreshing = false;
+      triggerRender();
+    }
   });
 
   document.getElementById("btnRlSaveAll")?.addEventListener("click", async () => {
-    const { tahun, semester, kelas } = resolveLedgerScope();
+    const { tahun, semester, kelas, scope } = resolveLedgerScope();
     if (!kelas) {
       showToast("Pilih Kelas terlebih dahulu.", "warning");
       return;
@@ -523,10 +606,9 @@ export function bindReportLedgerEvents(opts = {}) {
         kelas,
         overridesMap: ui.draftOverrides
       });
-      ui.dirty = false;
-      ui.lastSavedAt = new Date().toISOString();
-      ui.draftOverrides = {};
+      resetLedgerDraftFromSaved(scope, ui);
       ui.draftConfig = { ...resCfg.config };
+      ui.lastSavedAt = new Date().toISOString();
       if (resCfg.syncedRemote && resOv.syncedRemote) {
         showToast("Rekap Nilai Rapor berhasil disimpan ke server SAPA.", "success");
       } else {

@@ -192,6 +192,18 @@ export function renderStudentModals() {
                 </select>
               </div>
             </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">NISN (Opsional)</label>
+                <input type="text" id="input-student-nisn" value="${escapeHtml(sm.nisn || "")}" placeholder="Contoh: 0148501684"
+                  class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#2563EB]" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">NIS (Opsional)</label>
+                <input type="text" id="input-student-nis" value="${escapeHtml(sm.nis || "")}" placeholder="Contoh: 2336"
+                  class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#2563EB]" />
+              </div>
+            </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Kode TOKEN Ujian</label>
               <div class="flex gap-2">
@@ -352,6 +364,8 @@ export function bindStudentsEvents() {
       nama: "",
       jk: "L",
       kelas: allowedClasses[0] || "",
+      nisn: "",
+      nis: "",
       token: generateRandomToken(),
       fotoUrl: ""
     };
@@ -368,6 +382,8 @@ export function bindStudentsEvents() {
           nama: stu.nama_lengkap || "",
           jk: stu.jenis_kelamin || "L",
           kelas: stu.kelas || "",
+          nisn: stu.nisn ?? stu.NISN ?? stu.no_nisn ?? "",
+          nis: stu.nis ?? stu.NIS ?? stu.no_nis ?? stu.no_induk ?? "",
           token: stu.token || stu.access_code || generateRandomToken(),
           fotoUrl: stu.foto_url || ""
         };
@@ -432,6 +448,8 @@ export function bindStudentsEvents() {
       nama_lengkap: document.getElementById("input-student-nama")?.value.trim(),
       jenis_kelamin: document.getElementById("input-student-jk")?.value || "L",
       kelas: document.getElementById("input-student-kelas")?.value,
+      nisn: document.getElementById("input-student-nisn")?.value.trim() || "",
+      nis: document.getElementById("input-student-nis")?.value.trim() || "",
       token: document.getElementById("input-student-token")?.value.trim().toUpperCase(),
       foto_url: state.modals.studentModal.fotoUrl || null
     };
@@ -440,9 +458,11 @@ export function bindStudentsEvents() {
       ? await supabaseClient.from("students").update(payload).eq("id", editId)
       : await supabaseClient.from("students").insert([payload]);
 
-    // Fallback jika kolom foto_url belum ada di tabel students
-    if (error && /foto_url/i.test(String(error.message || ""))) {
-      delete payload.foto_url;
+    // Fallback jika kolom foto_url / nisn / nis belum ada di tabel students Supabase
+    if (error && /(foto_url|nisn|nis)/i.test(String(error.message || ""))) {
+      if (/foto_url/i.test(String(error.message || ""))) delete payload.foto_url;
+      if (/nisn/i.test(String(error.message || ""))) delete payload.nisn;
+      if (/nis\b/i.test(String(error.message || ""))) delete payload.nis;
       const retry = editId
         ? await supabaseClient.from("students").update(payload).eq("id", editId)
         : await supabaseClient.from("students").insert([payload]);

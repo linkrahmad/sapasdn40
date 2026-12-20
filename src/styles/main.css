@@ -1140,6 +1140,35 @@ body.sapa-dark .sapa-template-popover [role="menuitem"]:hover {
 .sapa-rl-header { background-color: #DBEEF4 !important; }
 body.sapa-dark .sapa-rl-header { background-color: rgba(219, 238, 244, 0.22) !important; color: #e0f2fe !important; }
 
+/* Kontras tombol Simpan Perubahan & Dasar Ranking pada Light & Dark Mode */
+.sapa-rc-btn-primary {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  border: 1px solid #1d4ed8 !important;
+}
+.sapa-rc-btn-primary:hover:not(:disabled) {
+  background-color: #1d4ed8 !important;
+}
+.sapa-rl-rank-active {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
+.sapa-rl-rank-inactive {
+  background-color: transparent !important;
+  color: #334155 !important;
+}
+body.sapa-dark .sapa-rl-rank-group {
+  background-color: #141c2b !important;
+  border-color: #354564 !important;
+}
+body.sapa-dark .sapa-rl-rank-inactive {
+  color: #cbd5e1 !important;
+}
+body.sapa-dark .sapa-rl-rank-inactive:hover {
+  color: #ffffff !important;
+  background-color: rgba(51, 65, 85, 0.5) !important;
+}
+
 body.sapa-dark .sapa-rc-col-slm { background-color: rgba(252, 213, 181, 0.22) !important; color: #fed7aa !important; }
 body.sapa-dark .sapa-rc-col-sts { background-color: rgba(235, 241, 222, 0.18) !important; color: #d9f99d !important; }
 body.sapa-dark .sapa-rc-col-sas { background-color: rgba(198, 217, 241, 0.22) !important; color: #bae6fd !important; }
