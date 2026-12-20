@@ -4,6 +4,7 @@ import { getAllowedClasses, isStudentActive } from "../utils/permissions.js";
 import { getResolvedPrintSignatureContext } from "./printIdentityService.js";
 import { computeStudentReportData, normalizeSemesterTitle } from "../utils/reportCard.js";
 import { computeReportLedgerData } from "../utils/reportLedger.js";
+import { extractStudentNis, extractStudentNisn } from "../utils/reportKeys.js";
 
 /**
  * Mencegah Excel/CSV Formula Injection dengan mengawali string berbahaya (=, +, -, @, \t, \r) dengan tanda kutip tunggal (').
@@ -54,7 +55,9 @@ export function exportStyledTableExcel({ title, subtitle, headers, rows, filenam
   const colWidths = headers.map((h, colIdx) => {
     let maxLen = String(h || "").length + 4;
     (rows || []).forEach((r) => {
-      const cellLen = String(r?.[colIdx] ?? "").length + 3;
+      const rawCell = r?.[colIdx];
+      const displayCell = rawCell && typeof rawCell === "object" && "v" in rawCell ? rawCell.v : rawCell;
+      const cellLen = String(displayCell ?? "").length + 3;
       if (cellLen > maxLen) maxLen = cellLen;
     });
     return { wch: Math.min(48, Math.max(8, maxLen)) };
@@ -89,15 +92,21 @@ export function exportStudentListExcel(kelas = "ALL") {
   return exportStyledTableExcel({
     title: "DAFTAR DATA MURID & KODE TOKEN",
     subtitle: clsFilter ? `Kelas: ${clsFilter} | Total: ${students.length} Murid` : `Semua Kelas (${allowedClasses.length}) | Total: ${students.length} Murid`,
-    headers: ["No", "Nama Lengkap Murid", "L/P", "Kelas", "Kode TOKEN", "Status"],
-    rows: students.map((s, idx) => [
-      idx + 1,
-      s.nama_lengkap,
-      s.jenis_kelamin || "L",
-      s.kelas,
-      s.token || s.access_code || "-",
-      !isStudentActive(s) ? "Nonaktif" : s.is_blocked ? "Terblokir" : "Aktif"
-    ]),
+    headers: ["No", "Nama Lengkap Murid", "NISN", "NIS", "L/P", "Kelas", "Kode TOKEN", "Status"],
+    rows: students.map((s, idx) => {
+      const nisnVal = extractStudentNisn(s);
+      const nisVal = extractStudentNis(s);
+      return [
+        idx + 1,
+        s.nama_lengkap,
+        { t: "s", v: nisnVal || "-", z: "@" },
+        { t: "s", v: nisVal || "-", z: "@" },
+        s.jenis_kelamin || "L",
+        s.kelas,
+        s.token || s.access_code || "-",
+        !isStudentActive(s) ? "Nonaktif" : s.is_blocked ? "Terblokir" : "Aktif"
+      ];
+    }),
     filename: `Daftar_Data_Murid_${clsFilter ? clsFilter.replace(/\s+/g, "_") : "Semua_Kelas"}.xlsx`
   });
 }
@@ -717,10 +726,11 @@ function buildReportCapaianExcelFormula(raporRef, kktpRef, bounds, config) {
 function buildCustomReportStylesXml() {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="3">
+  <numFmts count="4">
     <numFmt numFmtId="164" formatCode="0"/>
     <numFmt numFmtId="165" formatCode="0%"/>
     <numFmt numFmtId="166" formatCode="0.00"/>
+    <numFmt numFmtId="49" formatCode="@"/>
   </numFmts>
   <fonts count="4">
     <font><sz val="10"/><color theme="1"/><name val="Times New Roman"/></font>
@@ -753,7 +763,7 @@ function buildCustomReportStylesXml() {
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="33">
+  <cellXfs count="34">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
@@ -787,6 +797,7 @@ function buildCustomReportStylesXml() {
     <xf numFmtId="166" fontId="3" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="166" fontId="3" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="166" fontId="3" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -893,6 +904,14 @@ async function enhanceReportXlsxBuffer(rawArrayBuffer, meta) {
       dn.textContent = `'${meta.sheetName || "Laporan Hasil Belajar"}'!$9:$11`;
       dns.appendChild(dn);
 
+      if (meta.printAreaRange) {
+        const dnArea = wbDoc.createElementNS(NS, "definedName");
+        dnArea.setAttribute("name", "_xlnm.Print_Area");
+        dnArea.setAttribute("localSheetId", "0");
+        dnArea.textContent = meta.printAreaRange;
+        dns.appendChild(dnArea);
+      }
+
       const calcPr = wbEl.getElementsByTagName("calcPr")[0];
       if (calcPr) wbEl.insertBefore(dns, calcPr);
       else wbEl.appendChild(dns);
@@ -927,18 +946,19 @@ export async function exportStudentReportExcel(input, options = {}) {
   const faseLabel = sig.faseLabel || (/[456]/.test(kelas) ? "Fase C" : /[23]/.test(kelas) ? "Fase B" : "Fase A");
 
   const slmCount = Math.max(1, slmColumns.length);
-  const avgSlmColIdx = 2 + slmCount;
-  const stsColIdx = 3 + slmCount;
-  const sasColIdx = 4 + slmCount;
-  const hadColIdx = 5 + slmCount;
-  const sikColIdx = 6 + slmCount;
-  const raporColIdx = 7 + slmCount;
-  const capColIdx = 8 + slmCount;
-  const rankColIdx = 9 + slmCount;
+  const slmStartColIdx = 4;
+  const avgSlmColIdx = slmStartColIdx + slmCount;
+  const stsColIdx = 5 + slmCount;
+  const sasColIdx = 6 + slmCount;
+  const hadColIdx = 7 + slmCount;
+  const sikColIdx = 8 + slmCount;
+  const raporColIdx = 9 + slmCount;
+  const capColIdx = 10 + slmCount;
+  const rankColIdx = 11 + slmCount;
   const totalCols = rankColIdx + 1;
 
-  const slmFirstCol = colIndexToLetter(2);
-  const slmLastCol = colIndexToLetter(2 + slmCount - 1);
+  const slmFirstCol = colIndexToLetter(slmStartColIdx);
+  const slmLastCol = colIndexToLetter(slmStartColIdx + slmCount - 1);
   const avgSlmCol = colIndexToLetter(avgSlmColIdx);
   const stsCol = colIndexToLetter(stsColIdx);
   const sasCol = colIndexToLetter(sasColIdx);
@@ -986,7 +1006,9 @@ export async function exportStudentReportExcel(input, options = {}) {
   const r9 = emptyRow();
   r9[0] = "NO";
   r9[1] = "NAMA";
-  r9[2] = "SUMATIF LINGKUP MATERI";
+  r9[2] = "NISN";
+  r9[3] = "NIS";
+  r9[slmStartColIdx] = "SUMATIF LINGKUP MATERI";
   r9[avgSlmColIdx] = "RATA-RATA SUMATIF LINGKUP MATERI";
   r9[stsColIdx] = "SUMATIF TENGAH SEMESTER";
   r9[sasColIdx] = "SUMATIF AKHIR SEMESTER";
@@ -1000,12 +1022,12 @@ export async function exportStudentReportExcel(input, options = {}) {
   const r11 = emptyRow();
   if (slmColumns.length > 0) {
     slmColumns.forEach((col, i) => {
-      r10[2 + i] = col.title || `Sumatif ${i + 1}`;
-      r11[2 + i] = col.shortLabel || `SUMATIF ${i + 1}`;
+      r10[slmStartColIdx + i] = col.title || `Sumatif ${i + 1}`;
+      r11[slmStartColIdx + i] = col.shortLabel || `SUMATIF ${i + 1}`;
     });
   } else {
-    r10[2] = "Belum ada SLM";
-    r11[2] = "SUMATIF 1";
+    r10[slmStartColIdx] = "Belum ada SLM";
+    r11[slmStartColIdx] = "SUMATIF 1";
   }
 
   const aoa = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11];
@@ -1021,13 +1043,15 @@ export async function exportStudentReportExcel(input, options = {}) {
     const rowArr = emptyRow();
     rowArr[0] = r.no;
     rowArr[1] = r.namaLengkap;
+    rowArr[2] = { t: "s", v: String(r.nisn || ""), z: "@" };
+    rowArr[3] = { t: "s", v: String(r.nis || ""), z: "@" };
     if (slmColumns.length > 0) {
       slmColumns.forEach((col, cIdx) => {
         const val = r.slmScores[col.id];
-        rowArr[2 + cIdx] = val !== null && val !== undefined ? Number(val) : "";
+        rowArr[slmStartColIdx + cIdx] = val !== null && val !== undefined ? Number(val) : "";
       });
     } else {
-      rowArr[2] = "";
+      rowArr[slmStartColIdx] = "";
     }
 
     rowArr[avgSlmColIdx] = {
@@ -1067,7 +1091,7 @@ export async function exportStudentReportExcel(input, options = {}) {
   const avgRowNum = lastDataRow + 1;
   const avgRow = emptyRow();
   avgRow[0] = "RATA-RATA";
-  for (let c = 2; c <= raporColIdx; c += 1) {
+  for (let c = slmStartColIdx; c <= raporColIdx; c += 1) {
     const colL = colIndexToLetter(c);
     avgRow[c] =
       rows.length > 0
@@ -1114,21 +1138,25 @@ export async function exportStudentReportExcel(input, options = {}) {
     { s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } },
     { s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } },
     { s: { r: 2, c: 0 }, e: { r: 2, c: totalCols - 1 } },
-    { s: { r: 6, c: 0 }, e: { r: 6, c: 1 + slmCount } },
+    { s: { r: 6, c: 0 }, e: { r: 6, c: slmStartColIdx + slmCount - 1 } },
     { s: { r: 8, c: 0 }, e: { r: 10, c: 0 } },
     { s: { r: 8, c: 1 }, e: { r: 10, c: 1 } },
-    { s: { r: 8, c: 2 }, e: { r: 8, c: 2 + slmCount - 1 } },
+    { s: { r: 8, c: 2 }, e: { r: 10, c: 2 } },
+    { s: { r: 8, c: 3 }, e: { r: 10, c: 3 } },
+    { s: { r: 8, c: slmStartColIdx }, e: { r: 8, c: slmStartColIdx + slmCount - 1 } },
     ...[avgSlmColIdx, stsColIdx, sasColIdx, hadColIdx, sikColIdx, raporColIdx, capColIdx, rankColIdx].map((c) => ({
       s: { r: 8, c },
       e: { r: 10, c }
     })),
-    { s: { r: avgRowNum - 1, c: 0 }, e: { r: avgRowNum - 1, c: 1 } }
+    { s: { r: avgRowNum - 1, c: 0 }, e: { r: avgRowNum - 1, c: 3 } }
   ];
 
   ws["!cols"] = Array.from({ length: totalCols }, (_, idx) => {
     if (idx === 0) return { wch: 5 };
-    if (idx === 1) return { wch: 28 };
-    if (idx >= 2 && idx < 2 + slmCount) return { wch: 12 };
+    if (idx === 1) return { wch: 26 };
+    if (idx === 2) return { wch: 13 };
+    if (idx === 3) return { wch: 8.5 };
+    if (idx >= slmStartColIdx && idx < slmStartColIdx + slmCount) return { wch: 12 };
     if (idx === avgSlmColIdx) return { wch: 14 };
     if (idx === capColIdx) return { wch: 22 };
     if (idx === rankColIdx) return { wch: 8 };
@@ -1143,7 +1171,7 @@ export async function exportStudentReportExcel(input, options = {}) {
     A5: 3,
     A6: 3
   };
-  for (let c = 0; c <= 1 + slmCount; c += 1) {
+  for (let c = 0; c <= slmStartColIdx + slmCount - 1; c += 1) {
     cellStyleMap[`${colIndexToLetter(c)}7`] = 4;
   }
   cellStyleMap[`${avgSlmCol}7`] = 5;
@@ -1171,6 +1199,7 @@ export async function exportStudentReportExcel(input, options = {}) {
     for (let c = 0; c < totalCols; c += 1) {
       let sIdx = 18;
       if (c === 1) sIdx = 19;
+      else if (c === 2 || c === 3) sIdx = 33;
       else if (c === avgSlmColIdx) sIdx = 20;
       else if (c === stsColIdx) sIdx = 21;
       else if (c === sasColIdx) sIdx = 22;
@@ -1183,7 +1212,7 @@ export async function exportStudentReportExcel(input, options = {}) {
 
   for (let c = 0; c < totalCols; c += 1) {
     let sIdx = 27;
-    if (c <= 1) sIdx = 26;
+    if (c <= 3) sIdx = 26;
     else if (c === avgSlmColIdx) sIdx = 28;
     else if (c === stsColIdx) sIdx = 29;
     else if (c === sasColIdx) sIdx = 30;
@@ -1201,7 +1230,8 @@ export async function exportStudentReportExcel(input, options = {}) {
     sheetName,
     cellStyleMap,
     hadRange: rows.length > 0 ? `${hadCol}${dataStartRow}:${hadCol}${lastDataRow}` : null,
-    sikRange: rows.length > 0 ? `${sikCol}${dataStartRow}:${sikCol}${lastDataRow}` : null
+    sikRange: rows.length > 0 ? `${sikCol}${dataStartRow}:${sikCol}${lastDataRow}` : null,
+    printAreaRange: `'${sheetName}'!$A$1:$${lastCol}$${aoa.length}`
   });
 
   const safeKelas = String(kelas || "Kelas").replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -1256,7 +1286,7 @@ export function exportStudentReportPdf(input) {
   doc.text(`FASE / KELAS : ${faseLabel} / ${kelas || "-"}`, pageW - 14, 24, { align: "right" });
 
   const weightRow = [
-    { content: "Bobot (%)", colSpan: 2 + slmCount, styles: { halign: "right", fontStyle: "bold", fillColor: [241, 245, 249] } },
+    { content: "Bobot (%)", colSpan: 4 + slmCount, styles: { halign: "right", fontStyle: "bold", fillColor: [241, 245, 249] } },
     { content: `${config.bobot_slm}%`, styles: { halign: "center", fontStyle: "bold", fillColor: [252, 213, 181] } },
     { content: `${config.bobot_sts}%`, styles: { halign: "center", fontStyle: "bold", fillColor: [235, 241, 222] } },
     { content: `${config.bobot_sas}%`, styles: { halign: "center", fontStyle: "bold", fillColor: [198, 217, 241] } },
@@ -1269,6 +1299,8 @@ export function exportStudentReportPdf(input) {
   const headRow1 = [
     { content: "NO", rowSpan: 2, styles: { halign: "center", valign: "middle" } },
     { content: "NAMA", rowSpan: 2, styles: { halign: "left", valign: "middle" } },
+    { content: "NISN", rowSpan: 2, styles: { halign: "center", valign: "middle" } },
+    { content: "NIS", rowSpan: 2, styles: { halign: "center", valign: "middle" } },
     { content: "SUMATIF LINGKUP MATERI", colSpan: slmCount, styles: { halign: "center", valign: "middle" } },
     { content: "RATA-RATA SLM", rowSpan: 2, styles: { halign: "center", valign: "middle", fillColor: [252, 213, 181] } },
     { content: "STS", rowSpan: 2, styles: { halign: "center", valign: "middle", fillColor: [235, 241, 222] } },
@@ -1287,6 +1319,8 @@ export function exportStudentReportPdf(input) {
   const body = rows.map((r) => [
     String(r.no),
     r.namaLengkap,
+    r.nisn || "-",
+    r.nis || "-",
     ...(slmColumns.length > 0 ? slmColumns.map((col) => (r.slmScores[col.id] !== null && r.slmScores[col.id] !== undefined ? String(r.slmScores[col.id]) : "-")) : ["-"]),
     { content: r.avgSlm !== null ? String(r.avgSlm) : "-", styles: { fillColor: [252, 213, 181], fontStyle: "bold" } },
     { content: r.sts !== null ? String(r.sts) : "-", styles: { fillColor: [235, 241, 222] } },
@@ -1300,7 +1334,7 @@ export function exportStudentReportPdf(input) {
 
   const fmtAvg = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "-");
   body.push([
-    { content: "RATA-RATA", colSpan: 2, styles: { halign: "center", fontStyle: "bold", fillColor: [226, 232, 240] } },
+    { content: "RATA-RATA", colSpan: 4, styles: { halign: "center", fontStyle: "bold", fillColor: [226, 232, 240] } },
     ...(slmColumns.length > 0
       ? slmColumns.map((col) => ({ content: fmtAvg(columnAverages.slm[col.id]), styles: { fontStyle: "bold", fillColor: [226, 232, 240] } }))
       : [{ content: "-", styles: { fillColor: [226, 232, 240] } }]),
@@ -1316,14 +1350,17 @@ export function exportStudentReportPdf(input) {
   if (typeof doc.autoTable === "function") {
     doc.autoTable({
       startY: 28,
+      margin: { left: 10, right: 10 },
       head: [weightRow, headRow1, headRow2],
       body,
       theme: "grid",
-      styles: { font: "times", fontSize: 7.5, cellPadding: 1.5, lineColor: [15, 23, 42], lineWidth: 0.2, textColor: [15, 23, 42], halign: "center" },
+      styles: { font: "times", fontSize: slmCount > 4 ? 6.8 : 7.2, cellPadding: 1.3, lineColor: [15, 23, 42], lineWidth: 0.2, textColor: [15, 23, 42], halign: "center" },
       headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: "bold" },
       columnStyles: {
-        0: { halign: "center", cellWidth: 8 },
-        1: { halign: "left", cellWidth: 38 }
+        0: { halign: "center", cellWidth: 7 },
+        1: { halign: "left", cellWidth: 33 },
+        2: { halign: "center", cellWidth: 19 },
+        3: { halign: "center", cellWidth: 12 }
       }
     });
   }
@@ -1407,7 +1444,7 @@ export async function exportStudentReportDocx(input) {
   const hWeight = new TableRow({
     tableHeader: true,
     children: [
-      makeCell("BOBOT (%)", { bold: true, colSpan: 2 + slmCount, fill: "F1F5F9" }),
+      makeCell("BOBOT (%)", { bold: true, colSpan: 4 + slmCount, fill: "F1F5F9" }),
       makeCell(`${config.bobot_slm}%`, { bold: true, fill: "FCD5B5" }),
       makeCell(`${config.bobot_sts}%`, { bold: true, fill: "EBF1DE" }),
       makeCell(`${config.bobot_sas}%`, { bold: true, fill: "C6D9F1" }),
@@ -1423,6 +1460,8 @@ export async function exportStudentReportDocx(input) {
     children: [
       makeCell("NO", { bold: true, vMerge: VerticalMergeType.RESTART }),
       makeCell("NAMA", { bold: true, vMerge: VerticalMergeType.RESTART }),
+      makeCell("NISN", { bold: true, vMerge: VerticalMergeType.RESTART }),
+      makeCell("NIS", { bold: true, vMerge: VerticalMergeType.RESTART }),
       makeCell("SUMATIF LINGKUP MATERI", { bold: true, colSpan: slmCount }),
       makeCell("RATA-RATA SLM", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "FCD5B5" }),
       makeCell("STS", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "EBF1DE" }),
@@ -1438,6 +1477,8 @@ export async function exportStudentReportDocx(input) {
   const h2 = new TableRow({
     tableHeader: true,
     children: [
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE }),
       makeCell("", { vMerge: VerticalMergeType.CONTINUE }),
       makeCell("", { vMerge: VerticalMergeType.CONTINUE }),
       ...(slmColumns.length > 0 ? slmColumns : [{ shortLabel: "SUMATIF 1" }]).map((col) => makeCell(col.shortLabel, { bold: true })),
@@ -1458,6 +1499,8 @@ export async function exportStudentReportDocx(input) {
         children: [
           makeCell(String(r.no)),
           makeCell(r.namaLengkap, { left: true }),
+          makeCell(r.nisn || "-"),
+          makeCell(r.nis || "-"),
           ...(slmColumns.length > 0
             ? slmColumns.map((col) => makeCell(r.slmScores[col.id] !== null && r.slmScores[col.id] !== undefined ? String(r.slmScores[col.id]) : "-"))
             : [makeCell("-")]),
@@ -1476,7 +1519,7 @@ export async function exportStudentReportDocx(input) {
   const fmtAvg = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "-");
   const avgRow = new TableRow({
     children: [
-      makeCell("RATA-RATA", { bold: true, colSpan: 2, fill: "E2E8F0" }),
+      makeCell("RATA-RATA", { bold: true, colSpan: 4, fill: "E2E8F0" }),
       ...(slmColumns.length > 0
         ? slmColumns.map((col) => makeCell(fmtAvg(columnAverages.slm[col.id]), { bold: true, fill: "E2E8F0" }))
         : [makeCell("-", { fill: "E2E8F0" })]),

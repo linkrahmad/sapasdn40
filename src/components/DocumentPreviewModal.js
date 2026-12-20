@@ -24,6 +24,7 @@ import {
 import { computeSasRekapData } from "../utils/sasRekap.js";
 import { computeStudentReportData, normalizeSemesterTitle } from "../utils/reportCard.js";
 import { computeReportLedgerData } from "../utils/reportLedger.js";
+import { extractStudentNis, extractStudentNisn } from "../utils/reportKeys.js";
 import { parseStructuredOptions, evaluateQuestionScore } from "../utils/scoring.js";
 import { getAllowedClasses, isStudentActive } from "../utils/permissions.js";
 
@@ -162,12 +163,14 @@ function extractTabularDataForPreview() {
     return {
       title: "DAFTAR DATA MURID & KODE TOKEN",
       subtitle: clsFilter ? `Kelas: ${clsFilter} | Total: ${students.length} Murid` : `Semua Kelas (${allowedClasses.length}) | Total: ${students.length} Murid`,
-      headers: ["No", "Nama Lengkap Murid", "L/P", "Kelas", "Kode TOKEN", "Status"],
+      headers: ["No", "Nama Lengkap Murid", "NISN", "NIS", "L/P", "Kelas", "Kode TOKEN", "Status"],
       rows: students.map((s, idx) => {
         const statusLabel = !isStudentActive(s) ? "Nonaktif" : s.is_blocked ? "Terblokir" : "Aktif";
         return [
           idx + 1,
           s.nama_lengkap,
+          extractStudentNisn(s) || "-",
+          extractStudentNis(s) || "-",
           s.jenis_kelamin || "L",
           s.kelas,
           s.token || s.access_code || "-",
@@ -509,7 +512,7 @@ export function buildDocumentPreviewSheetHtml() {
         <table style="width:100%; border-collapse:collapse; font-size:8pt;">
           <thead>
             <tr>
-              <th colspan="${2 + slmCount}" style="border:1px solid #0f172a; padding:3px 6px; text-align:right; background:#f1f5f9;">BOBOT PENILAIAN (%)</th>
+              <th colspan="${4 + slmCount}" style="border:1px solid #0f172a; padding:3px 6px; text-align:right; background:#f1f5f9;">BOBOT PENILAIAN (%)</th>
               <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#FCD5B5;">${escapeHtml(String(config.bobot_slm))}%</th>
               <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#EBF1DE;">${escapeHtml(String(config.bobot_sts))}%</th>
               <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#C6D9F1;">${escapeHtml(String(config.bobot_sas))}%</th>
@@ -521,6 +524,8 @@ export function buildDocumentPreviewSheetHtml() {
             <tr>
               <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">NO</th>
               <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:left;">NAMA</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">NISN</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">NIS</th>
               <th colspan="${slmCount}" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#f1f5f9;">SUMATIF LINGKUP MATERI</th>
               <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#FCD5B5;">RATA-RATA<br>SLM</th>
               <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#EBF1DE;">STS</th>
@@ -542,6 +547,8 @@ export function buildDocumentPreviewSheetHtml() {
               <tr>
                 <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${r.no}</td>
                 <td style="border:1px solid #0f172a; padding:4px; white-space:nowrap;">${escapeHtml(r.namaLengkap)}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-family:monospace;">${escapeHtml(r.nisn || "-")}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-family:monospace;">${escapeHtml(r.nis || "-")}</td>
                 ${(slmColumns.length > 0 ? slmColumns : [null]).map((col) => `<td style="border:1px solid #0f172a; padding:4px; text-align:center;">${col ? fmtCell(r.slmScores[col.id]) : "-"}</td>`).join("")}
                 <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold; background:#FCD5B5;">${fmtCell(r.avgSlm)}</td>
                 <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#EBF1DE;">${fmtCell(r.sts)}</td>
@@ -555,7 +562,7 @@ export function buildDocumentPreviewSheetHtml() {
               )
               .join("")}
             <tr style="background:#e2e8f0; font-weight:bold;">
-              <td colspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">RATA-RATA</td>
+              <td colspan="4" style="border:1px solid #0f172a; padding:4px; text-align:center;">RATA-RATA</td>
               ${(slmColumns.length > 0 ? slmColumns : [null]).map((col) => `<td style="border:1px solid #0f172a; padding:4px; text-align:center;">${col ? escapeHtml(fmtAvg(columnAverages.slm[col.id])) : "-"}</td>`).join("")}
               <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#FCD5B5;">${escapeHtml(fmtAvg(columnAverages.avgSlm))}</td>
               <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#EBF1DE;">${escapeHtml(fmtAvg(columnAverages.sts))}</td>

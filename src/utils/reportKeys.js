@@ -217,16 +217,155 @@ export function matchesCanonicalMapel(a, b, subjectsMaster = []) {
   return ka.key === kb.key;
 }
 
+const STUDENT_IDENTITY_FALLBACK_KEY = "sapa_student_identity_fallback_v1";
+
+export function cleanIdentityCode(val) {
+  if (val === null || val === undefined) return "";
+  const s = String(val).trim();
+  if (!s || s === "-" || s === "—" || s.toLowerCase() === "null" || s.toLowerCase() === "undefined") {
+    return "";
+  }
+  return s;
+}
+
+export function getLocalStudentIdentityFallbackMap() {
+  try {
+    const raw = localStorage.getItem(STUDENT_IDENTITY_FALLBACK_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+export function setLocalStudentIdentityFallback(studentId, fields = {}) {
+  const sid = String(studentId || "").trim();
+  if (!sid) return;
+  try {
+    const map = getLocalStudentIdentityFallbackMap();
+    const prev = map[sid] && typeof map[sid] === "object" ? map[sid] : {};
+    const next = { ...prev };
+    if ("nisn" in fields) next.nisn = cleanIdentityCode(fields.nisn);
+    if ("nis" in fields) next.nis = cleanIdentityCode(fields.nis);
+    if (!next.nisn && !next.nis) {
+      delete map[sid];
+    } else {
+      map[sid] = next;
+    }
+    localStorage.setItem(STUDENT_IDENTITY_FALLBACK_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
 export function extractStudentNisn(stu) {
   if (!stu || typeof stu !== "object") return "";
-  const val = stu.nisn ?? stu.NISN ?? stu.no_nisn ?? stu.nisn_murid ?? "";
-  return String(val || "").trim();
+  const direct = cleanIdentityCode(stu.nisn ?? stu.NISN ?? stu.no_nisn ?? stu.nisn_murid ?? "");
+  if (direct) return direct;
+  const sid = String(stu.id || stu.student_id || "").trim();
+  if (sid) {
+    const fb = getLocalStudentIdentityFallbackMap()[sid];
+    if (fb && fb.nisn) return cleanIdentityCode(fb.nisn);
+  }
+  return "";
 }
 
 export function extractStudentNis(stu) {
   if (!stu || typeof stu !== "object") return "";
-  const val = stu.nis ?? stu.NIS ?? stu.no_nis ?? stu.no_induk ?? stu.nis_murid ?? "";
-  return String(val || "").trim();
+  const direct = cleanIdentityCode(stu.nis ?? stu.NIS ?? stu.no_nis ?? stu.no_induk ?? stu.nis_murid ?? "");
+  if (direct) return direct;
+  const sid = String(stu.id || stu.student_id || "").trim();
+  if (sid) {
+    const fb = getLocalStudentIdentityFallbackMap()[sid];
+    if (fb && fb.nis) return cleanIdentityCode(fb.nis);
+  }
+  return "";
+}
+
+export function resolveEffectiveStudentNisn(stu, ledgerOverride = null) {
+  const master = extractStudentNisn(stu);
+  if (master) return { value: master, source: "master", hasMaster: true };
+  const ov = cleanIdentityCode(ledgerOverride?.nisn_override ?? ledgerOverride?.nisn ?? "");
+  if (ov) return { value: ov, source: "override", hasMaster: false };
+  return { value: "", source: "empty", hasMaster: false };
+}
+
+export function resolveEffectiveStudentNis(stu, ledgerOverride = null) {
+  const master = extractStudentNis(stu);
+  if (master) return { value: master, source: "master", hasMaster: true };
+  const ov = cleanIdentityCode(ledgerOverride?.nis_override ?? ledgerOverride?.nis ?? "");
+  if (ov) return { value: ov, source: "override", hasMaster: false };
+  return { value: "", source: "empty", hasMaster: false };
+}
+
+/**
+ * Menyimpan perubahan opsional NISN/NIS ke tabel master `students` (dan state lokal) secara aman.
+ * Mendukung fallback jika kolom `nisn`/`nis` belum tersedia di schema cache Supabase.
+ */
+export async function saveStudentIdentityFieldsBatch({ supabaseClient, studentsList = [], updates = [] }) {
+  const list = Array.isArray(updates) ? updates : [];
+  if (list.length === 0) return { savedToStudents: 0, fallbackSaved: 0, error: null };
+
+  let savedToStudents = 0;
+  let fallbackSaved = 0;
+  let lastError = null;
+
+  for (const item of list) {
+    const sid = String(item?.student_id || item?.id || "").trim();
+    if (!sid) continue;
+    const payload = {};
+    if ("nisn" in item) payload.nisn = cleanIdentityCode(item.nisn);
+    if ("nis" in item) payload.nis = cleanIdentityCode(item.nis);
+    if (Object.keys(payload).length === 0) continue;
+
+    // Update memory state immediately
+    const stuObj = Array.isArray(studentsList)
+      ? studentsList.find((s) => String(s?.id || "").trim() === sid)
+      : null;
+    if (stuObj) {
+      if ("nisn" in payload) stuObj.nisn = payload.nisn;
+      if ("nis" in payload) stuObj.nis = payload.nis;
+    }
+
+    if (supabaseClient) {
+      try {
+        const { error } = await supabaseClient.from("students").update(payload).eq("id", sid);
+        if (!error) {
+          savedToStudents += 1;
+          setLocalStudentIdentityFallback(sid, {
+            nisn: "nisn" in payload ? "" : undefined,
+            nis: "nis" in payload ? "" : undefined
+          });
+          // Bersihkan fallback lama untuk field yang sudah tersimpan di master
+          const existingFb = getLocalStudentIdentityFallbackMap()[sid] || {};
+          const nextFb = { ...existingFb };
+          if ("nisn" in payload) delete nextFb.nisn;
+          if ("nis" in payload) delete nextFb.nis;
+          try {
+            const map = getLocalStudentIdentityFallbackMap();
+            if (Object.keys(nextFb).length === 0) delete map[sid];
+            else map[sid] = nextFb;
+            localStorage.setItem(STUDENT_IDENTITY_FALLBACK_KEY, JSON.stringify(map));
+          } catch (_) {}
+          continue;
+        }
+        if (/(nisn|nis|schema cache|column)/i.test(String(error.message || ""))) {
+          setLocalStudentIdentityFallback(sid, payload);
+          fallbackSaved += 1;
+          continue;
+        }
+        lastError = error;
+      } catch (err) {
+        lastError = err;
+        setLocalStudentIdentityFallback(sid, payload);
+        fallbackSaved += 1;
+      }
+    } else {
+      setLocalStudentIdentityFallback(sid, payload);
+      fallbackSaved += 1;
+    }
+  }
+
+  return { savedToStudents, fallbackSaved, error: lastError };
 }
 
 export function normalizeStudentKey(student) {

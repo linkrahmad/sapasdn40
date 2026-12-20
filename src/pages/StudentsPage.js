@@ -2,6 +2,7 @@ import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, generateRandomToken, showToast } from "../utils/formatters.js";
 import { getAllowedClasses, getStudentDeviceConnectionStatus, isStudentActive, setLocalEntityActive } from "../utils/permissions.js";
+import { cleanIdentityCode, extractStudentNis, extractStudentNisn, setLocalStudentIdentityFallback } from "../utils/reportKeys.js";
 import { fetchAllData } from "../services/dataService.js";
 import { uploadImageToStorage } from "../services/imageService.js";
 
@@ -27,7 +28,9 @@ export function renderStudentsPage() {
     if (qSearch) {
       const nm = String(s.nama_lengkap || "").toLowerCase();
       const tk = String(s.token || s.access_code || "").toLowerCase();
-      if (!nm.includes(qSearch) && !tk.includes(qSearch)) return false;
+      const nisnQ = extractStudentNisn(s).toLowerCase();
+      const nisQ = extractStudentNis(s).toLowerCase();
+      if (!nm.includes(qSearch) && !tk.includes(qSearch) && !nisnQ.includes(qSearch) && !nisQ.includes(qSearch)) return false;
     }
     return true;
   });
@@ -73,7 +76,7 @@ export function renderStudentsPage() {
             <option value="ALL" ${clsFilter === "ALL" ? "selected" : ""}>Semua Kelas (${allowedClasses.length})</option>
             ${allowedClasses.map((c) => `<option value="${escapeHtml(c)}" ${clsFilter === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
           </select>
-          <input type="text" id="filter-student-search" value="${escapeHtml(state.filters.studentSearch)}" placeholder="Cari nama murid atau kode TOKEN..."
+          <input type="text" id="filter-student-search" value="${escapeHtml(state.filters.studentSearch)}" placeholder="Cari nama murid, NISN, NIS, atau kode TOKEN..."
             class="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm" />
         </div>
       </div>
@@ -100,6 +103,8 @@ export function renderStudentsPage() {
                       const dev = getStudentDeviceConnectionStatus(s);
                       const foto = String(s.foto_url || "").trim();
                       const isActive = isStudentActive(s);
+                      const nisnVal = extractStudentNisn(s);
+                      const nisVal = extractStudentNis(s);
                       return `
                         <tr>
                           <td class="text-center sapa-tabular">${idx + 1}</td>
@@ -110,7 +115,13 @@ export function renderStudentsPage() {
                                   ? `<img src="${escapeHtml(foto)}" alt="${escapeHtml(s.nama_lengkap)}" class="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0" />`
                                   : `<div class="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 text-xs font-bold flex items-center justify-center shrink-0">${escapeHtml(String(s.nama_lengkap || "M").charAt(0).toUpperCase())}</div>`
                               }
-                              <span class="font-semibold text-slate-900">${escapeHtml(s.nama_lengkap)}</span>
+                              <div class="min-w-0">
+                                <div class="font-semibold text-slate-900">${escapeHtml(s.nama_lengkap)}</div>
+                                <div class="text-[11px] text-slate-500 font-mono mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5">
+                                  <span>NISN: <strong class="text-slate-700">${escapeHtml(nisnVal || "-")}</strong></span>
+                                  <span>NIS: <strong class="text-slate-700">${escapeHtml(nisVal || "-")}</strong></span>
+                                </div>
+                              </div>
                             </div>
                           </td>
                           <td class="text-center">${escapeHtml(s.jenis_kelamin || "L")}</td>
@@ -195,13 +206,21 @@ export function renderStudentModals() {
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">NISN (Opsional)</label>
-                <input type="text" id="input-student-nisn" value="${escapeHtml(sm.nisn || "")}" placeholder="Contoh: 0148501684"
+                <input type="text" inputmode="numeric" id="input-student-nisn" value="${escapeHtml(cleanIdentityCode(sm.nisn))}" placeholder="Contoh: 0148501684"
                   class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#2563EB]" />
+                <p id="hint-student-nisn" class="text-[10px] mt-1 ${
+                  cleanIdentityCode(sm.nisn) && !/^\d{10}$/.test(cleanIdentityCode(sm.nisn)) ? "text-amber-600" : "text-slate-400"
+                }">${
+                  cleanIdentityCode(sm.nisn) && !/^\d{10}$/.test(cleanIdentityCode(sm.nisn))
+                    ? "Catatan: NISN umumnya 10 digit angka (tetap dapat disimpan)."
+                    : "Boleh dikosongkan; angka nol di depan tetap terjaga."
+                }</p>
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">NIS (Opsional)</label>
-                <input type="text" id="input-student-nis" value="${escapeHtml(sm.nis || "")}" placeholder="Contoh: 2336"
+                <input type="text" inputmode="numeric" id="input-student-nis" value="${escapeHtml(cleanIdentityCode(sm.nis))}" placeholder="Contoh: 2336"
                   class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#2563EB]" />
+                <p class="text-[10px] text-slate-400 mt-1">Boleh dikosongkan jika belum ada.</p>
               </div>
             </div>
             <div>
@@ -255,8 +274,8 @@ export function renderStudentModals() {
             <input type="file" id="input-bulk-excel-file" accept=".xlsx,.xls,.csv" class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-blue-50 file:text-blue-700 file:font-semibold" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Daftar Murid (Format: Nama Lengkap; L/P per baris)</label>
-            <textarea id="input-bulk-raw" rows="6" placeholder="Ahmad Fauzi; L&#10;Siti Aisyah; P"
+            <label class="block text-xs font-bold text-slate-700 mb-1">Daftar Murid (Format: Nama Lengkap; L/P; NISN opsional; NIS opsional)</label>
+            <textarea id="input-bulk-raw" rows="6" placeholder="Ahmad Fauzi; L; 0148501684; 2336&#10;Siti Aisyah; P"
               class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:outline-none focus:border-[#2563EB]">${escapeHtml(bm.rawText)}</textarea>
           </div>
           <div class="flex justify-end gap-2 pt-2">
@@ -382,8 +401,8 @@ export function bindStudentsEvents() {
           nama: stu.nama_lengkap || "",
           jk: stu.jenis_kelamin || "L",
           kelas: stu.kelas || "",
-          nisn: stu.nisn ?? stu.NISN ?? stu.no_nisn ?? "",
-          nis: stu.nis ?? stu.NIS ?? stu.no_nis ?? stu.no_induk ?? "",
+          nisn: extractStudentNisn(stu),
+          nis: extractStudentNis(stu),
           token: stu.token || stu.access_code || generateRandomToken(),
           fotoUrl: stu.foto_url || ""
         };
@@ -435,6 +454,19 @@ export function bindStudentsEvents() {
     }
   });
 
+  document.getElementById("input-student-nisn")?.addEventListener("input", (e) => {
+    const val = cleanIdentityCode(e.target.value);
+    const hint = document.getElementById("hint-student-nisn");
+    if (!hint) return;
+    if (val && !/^\d{10}$/.test(val)) {
+      hint.className = "text-[10px] mt-1 text-amber-600";
+      hint.textContent = "Catatan: NISN umumnya 10 digit angka (tetap dapat disimpan).";
+    } else {
+      hint.className = "text-[10px] mt-1 text-slate-400";
+      hint.textContent = "Boleh dikosongkan; angka nol di depan tetap terjaga.";
+    }
+  });
+
   document.getElementById("btn-cancel-student")?.addEventListener("click", () => {
     state.modals.studentModal.open = false;
     triggerRender();
@@ -444,34 +476,55 @@ export function bindStudentsEvents() {
     e.preventDefault();
     const supabaseClient = getSupabaseClient();
     if (!supabaseClient) return;
+    const cleanNisn = cleanIdentityCode(document.getElementById("input-student-nisn")?.value);
+    const cleanNis = cleanIdentityCode(document.getElementById("input-student-nis")?.value);
     const payload = {
       nama_lengkap: document.getElementById("input-student-nama")?.value.trim(),
       jenis_kelamin: document.getElementById("input-student-jk")?.value || "L",
       kelas: document.getElementById("input-student-kelas")?.value,
-      nisn: document.getElementById("input-student-nisn")?.value.trim() || "",
-      nis: document.getElementById("input-student-nis")?.value.trim() || "",
+      nisn: cleanNisn,
+      nis: cleanNis,
       token: document.getElementById("input-student-token")?.value.trim().toUpperCase(),
       foto_url: state.modals.studentModal.fotoUrl || null
     };
     const editId = state.modals.studentModal.editId;
-    let { error } = editId
-      ? await supabaseClient.from("students").update(payload).eq("id", editId)
-      : await supabaseClient.from("students").insert([payload]);
+    let savedRowId = editId;
+    let usedIdentityFallback = false;
+    let { data: savedRows, error } = editId
+      ? await supabaseClient.from("students").update(payload).eq("id", editId).select("id")
+      : await supabaseClient.from("students").insert([payload]).select("id");
 
     // Fallback jika kolom foto_url / nisn / nis belum ada di tabel students Supabase
     if (error && /(foto_url|nisn|nis)/i.test(String(error.message || ""))) {
       if (/foto_url/i.test(String(error.message || ""))) delete payload.foto_url;
-      if (/nisn/i.test(String(error.message || ""))) delete payload.nisn;
-      if (/nis\b/i.test(String(error.message || ""))) delete payload.nis;
+      if (/nisn/i.test(String(error.message || ""))) {
+        delete payload.nisn;
+        usedIdentityFallback = true;
+      }
+      if (/nis\b/i.test(String(error.message || ""))) {
+        delete payload.nis;
+        usedIdentityFallback = true;
+      }
       const retry = editId
-        ? await supabaseClient.from("students").update(payload).eq("id", editId)
-        : await supabaseClient.from("students").insert([payload]);
+        ? await supabaseClient.from("students").update(payload).eq("id", editId).select("id")
+        : await supabaseClient.from("students").insert([payload]).select("id");
+      savedRows = retry.data;
       error = retry.error;
     }
 
     if (error) {
       showToast("Gagal menyimpan murid: " + error.message, "error");
       return;
+    }
+    if (!savedRowId && Array.isArray(savedRows) && savedRows[0]?.id) {
+      savedRowId = savedRows[0].id;
+    }
+    if (savedRowId) {
+      if (usedIdentityFallback) {
+        setLocalStudentIdentityFallback(savedRowId, { nisn: cleanNisn, nis: cleanNis });
+      } else {
+        setLocalStudentIdentityFallback(savedRowId, { nisn: "", nis: "" });
+      }
     }
     state.modals.studentModal.open = false;
     await fetchAllData(false);
@@ -510,12 +563,14 @@ export function bindStudentsEvents() {
 
   document.getElementById("btn-download-student-template")?.addEventListener("click", () => {
     if (!window.XLSX) return;
+    const textCell = (val) => ({ t: "s", v: String(val || ""), z: "@" });
     const aoa = [
-      ["Nama Lengkap", "L/P"],
-      ["Ahmad Fauzi", "L"],
-      ["Siti Aisyah", "P"]
+      ["Nama Lengkap", "L/P", "NISN", "NIS"],
+      ["Ahmad Fauzi", "L", textCell("0148501684"), textCell("2336")],
+      ["Siti Aisyah", "P", textCell(""), textCell("")]
     ];
     const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = [{ wch: 28 }, { wch: 8 }, { wch: 16 }, { wch: 12 }];
     const wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, "Template_Murid");
     window.XLSX.writeFile(wb, "Template_Import_Murid_SAPA.xlsx");
@@ -525,16 +580,38 @@ export function bindStudentsEvents() {
     const file = e.target.files?.[0];
     if (!file || !window.XLSX) return;
     const buf = await file.arrayBuffer();
-    const wb = window.XLSX.read(buf, { type: "array" });
+    const wb = window.XLSX.read(buf, { type: "array", cellText: true, cellNF: true });
     const ws = wb.Sheets[wb.SheetNames[0]];
-    const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1 });
+    const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" });
+    let nameIdx = 0;
+    let jkIdx = 1;
+    let nisnIdx = 2;
+    let nisIdx = 3;
     const lines = [];
     rows.forEach((r, idx) => {
       if (!Array.isArray(r) || r.length === 0) return;
-      const col0 = String(r[0] || "").trim();
-      const col1 = String(r[1] || "").trim();
-      if (idx === 0 && /nama/i.test(col0)) return;
-      if (col0) lines.push(`${col0}; ${col1 || "L"}`);
+      const cells = r.map((c) => String(c ?? "").trim());
+      if (idx === 0 && cells.some((c) => /nama/i.test(c))) {
+        const foundName = cells.findIndex((c) => /nama/i.test(c));
+        const foundJk = cells.findIndex((c) => /^(l\/p|jk|jenis\s*kelamin)$/i.test(c));
+        const foundNisn = cells.findIndex((c) => /\bnisn\b/i.test(c));
+        const foundNis = cells.findIndex((c) => /\bnis\b/i.test(c) && !/\bnisn\b/i.test(c));
+        if (foundName >= 0) nameIdx = foundName;
+        if (foundJk >= 0) jkIdx = foundJk;
+        if (foundNisn >= 0) nisnIdx = foundNisn;
+        if (foundNis >= 0) nisIdx = foundNis;
+        return;
+      }
+      const nama = cells[nameIdx] || "";
+      if (!nama) return;
+      const jk = (cells[jkIdx] || "L").toUpperCase().startsWith("P") ? "P" : "L";
+      const nisn = cleanIdentityCode(cells[nisnIdx] || "");
+      const nis = cleanIdentityCode(cells[nisIdx] || "");
+      if (nisn || nis) {
+        lines.push(`${nama}; ${jk}; ${nisn}; ${nis}`);
+      } else {
+        lines.push(`${nama}; ${jk}`);
+      }
     });
     const ta = document.getElementById("input-bulk-raw");
     if (ta) ta.value = lines.join("\n");
@@ -547,18 +624,46 @@ export function bindStudentsEvents() {
     const kelas = document.getElementById("input-bulk-kelas")?.value;
     const raw = document.getElementById("input-bulk-raw")?.value || "";
     const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const inserts = lines.map((line) => {
-      const parts = line.split(/[;,\t]+/);
-      const nama = String(parts[0] || "").trim();
-      const jkRaw = String(parts[1] || "L").trim().toUpperCase();
-      const jk = jkRaw.startsWith("P") ? "P" : "L";
-      return { nama_lengkap: nama, jenis_kelamin: jk, kelas, token: generateRandomToken() };
-    });
+    const inserts = lines
+      .map((line) => {
+        const parts = line.split(/[;,\t]/);
+        const nama = String(parts[0] || "").trim();
+        if (!nama) return null;
+        const jkRaw = String(parts[1] || "L").trim().toUpperCase();
+        const jk = jkRaw.startsWith("P") ? "P" : "L";
+        const nisn = cleanIdentityCode(parts[2] || "");
+        const nis = cleanIdentityCode(parts[3] || "");
+        return {
+          nama_lengkap: nama,
+          jenis_kelamin: jk,
+          kelas,
+          nisn,
+          nis,
+          token: generateRandomToken()
+        };
+      })
+      .filter(Boolean);
     if (inserts.length > 0) {
-      const { error } = await supabaseClient.from("students").insert(inserts);
+      let { data: insertedRows, error } = await supabaseClient.from("students").insert(inserts).select("id");
+      let usedIdentityFallback = false;
+      if (error && /(nisn|nis)/i.test(String(error.message || ""))) {
+        usedIdentityFallback = true;
+        const fallbackInserts = inserts.map(({ nisn, nis, ...rest }) => rest);
+        const retry = await supabaseClient.from("students").insert(fallbackInserts).select("id");
+        insertedRows = retry.data;
+        error = retry.error;
+      }
       if (error) {
         showToast("Gagal import murid: " + error.message, "error");
         return;
+      }
+      if (usedIdentityFallback && Array.isArray(insertedRows)) {
+        insertedRows.forEach((row, idx) => {
+          const src = inserts[idx];
+          if (row?.id && src && (src.nisn || src.nis)) {
+            setLocalStudentIdentityFallback(row.id, { nisn: src.nisn, nis: src.nis });
+          }
+        });
       }
       state.modals.bulkStudentModal.open = false;
       await fetchAllData(false);

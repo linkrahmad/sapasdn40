@@ -1,9 +1,11 @@
 import { state, triggerRender } from "../state/store.js";
+import { getSupabaseClient } from "../lib/supabase.js";
 import { navigateTo as routerNavigateTo } from "../router/navigation.js";
 import { escapeHtml, showToast } from "../utils/formatters.js";
 import { getAllowedClasses, getAllowedSubjects } from "../utils/permissions.js";
 import { getResolvedPrintSignatureContext } from "../services/printIdentityService.js";
 import { fetchAllData } from "../services/dataService.js";
+import { cleanIdentityCode, saveStudentIdentityFieldsBatch } from "../utils/reportKeys.js";
 import {
   exportStudentReportExcel,
   exportStudentReportPdf,
@@ -83,6 +85,8 @@ function getReportUiState() {
       baselineSnapshot: "",
       draftConfig: null,
       draftEntries: {},
+      draftIdentities: {},
+      baselineIdentities: {},
       dirty: false,
       saving: false,
       refreshing: false,
@@ -109,13 +113,26 @@ function getMergedEffectiveEntriesMap(scope, draftEntries = {}) {
   return merged;
 }
 
+function hasPendingIdentityEdits(ui) {
+  const drafts = ui?.draftIdentities || {};
+  const base = ui?.baselineIdentities || {};
+  return Object.entries(drafts).some(([sid, fields]) => {
+    if (!fields || typeof fields !== "object") return false;
+    const b = base[sid] || { nisn: "", nis: "" };
+    if ("nisn" in fields && cleanIdentityCode(fields.nisn) !== cleanIdentityCode(b.nisn)) return true;
+    if ("nis" in fields && cleanIdentityCode(fields.nis) !== cleanIdentityCode(b.nis)) return true;
+    return false;
+  });
+}
+
 function syncReportDirtyFlag(scope) {
   const ui = getReportUiState();
   const mergedEntries = getMergedEffectiveEntriesMap(scope, ui.draftEntries);
-  ui.dirty = isReportDirty(ui.baselineSnapshot, {
-    config: ui.draftConfig,
-    entriesMap: mergedEntries
-  });
+  ui.dirty =
+    isReportDirty(ui.baselineSnapshot, {
+      config: ui.draftConfig,
+      entriesMap: mergedEntries
+    }) || hasPendingIdentityEdits(ui);
   return ui.dirty;
 }
 
@@ -126,6 +143,8 @@ function resetReportDraftFromSaved(scope, ui) {
   ui.loadedSyncAt = state.lastSyncAt || null;
   ui.draftConfig = { ...cfg };
   ui.draftEntries = {};
+  ui.draftIdentities = {};
+  ui.baselineIdentities = {};
   ui.previewIncomplete = Boolean(cfg.allow_partial_score);
   ui.baselineSnapshot = buildReportBaselineSnapshot({
     config: cfg,
@@ -205,6 +224,7 @@ export function renderStudentReportPage() {
     tahunPelajaran: tahun,
     configOverride: ui.draftConfig,
     draftEntries: ui.draftEntries,
+    draftIdentities: ui.draftIdentities,
     previewIncomplete: Boolean(ui.previewIncomplete)
   });
 
@@ -410,7 +430,7 @@ export function renderStudentReportPage() {
             <thead>
               <!-- Baris Bobot % (Editable langsung di atas kolom) -->
               <tr class="text-[11px] font-extrabold text-slate-800 bg-slate-50">
-                <th colspan="${2 + displaySlmColCount}" class="border border-slate-300 px-2 py-1.5 text-right uppercase tracking-wide text-slate-500">
+                <th colspan="${4 + displaySlmColCount}" class="border border-slate-300 px-2 py-1.5 text-right uppercase tracking-wide text-slate-500">
                   Bobot Penilaian (%) →
                 </th>
                 <th class="border border-slate-300 px-1.5 py-1 text-center sapa-rc-col-slm">
@@ -449,7 +469,9 @@ export function renderStudentReportPage() {
               <!-- Baris Header Grup -->
               <tr class="bg-slate-100 text-[11px] font-extrabold text-slate-900 text-center uppercase">
                 <th rowspan="2" class="border border-slate-300 px-2 py-2 w-10">NO</th>
-                <th rowspan="2" class="border border-slate-300 px-3 py-2 text-left min-w-[190px]">NAMA</th>
+                <th rowspan="2" class="border border-slate-300 px-3 py-2 text-left min-w-[180px]">NAMA</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[104px]">NISN</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[82px]">NIS</th>
                 <th colspan="${displaySlmColCount}" class="border border-slate-300 px-2 py-1.5">SUMATIF LINGKUP MATERI</th>
                 <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[95px] sapa-rc-col-slm">RATA-RATA<br>SLM</th>
                 <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[78px] sapa-rc-col-sts">SUMATIF<br>TENGAH SEM.</th>
@@ -481,7 +503,7 @@ export function renderStudentReportPage() {
             <tbody>
               ${
                 report.rows.length === 0
-                  ? `<tr><td colspan="${10 + displaySlmColCount}" class="border border-slate-300 px-4 py-8 text-center text-slate-500 font-semibold">Belum ada murid aktif pada kelas ${escapeHtml(kelas || "-")}.</td></tr>`
+                  ? `<tr><td colspan="${12 + displaySlmColCount}" class="border border-slate-300 px-4 py-8 text-center text-slate-500 font-semibold">Belum ada murid aktif pada kelas ${escapeHtml(kelas || "-")}.</td></tr>`
                   : report.rows
                       .map((r, rowIdx) => {
                         const attInfo = r.attendanceInfo || {};
@@ -493,6 +515,20 @@ export function renderStudentReportPage() {
                           <tr class="hover:bg-slate-50/70 transition-colors">
                             <td class="border border-slate-300 px-2 py-1.5 text-center font-semibold text-slate-600">${r.no}</td>
                             <td class="border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(r.namaLengkap)}</td>
+                            <td class="border border-slate-300 px-1.5 py-1 text-center font-mono text-[11px]">
+                              ${
+                                r.hasMasterNisn
+                                  ? `<span title="Tersinkron dari Data Murid" class="font-semibold text-slate-700">${escapeHtml(r.nisn)}</span>`
+                                  : `<input type="text" inputmode="numeric" data-rc-nisn="${escapeHtml(r.studentId)}" data-rc-orig="${escapeHtml(r.nisn || "")}" value="${escapeHtml(r.nisn || "")}" placeholder="-" title="Opsional: isi NISN murid lalu Simpan Perubahan agar otomatis tersinkron ke Data Murid & Rapor" class="w-24 px-1.5 py-0.5 rounded-lg border border-slate-300 bg-white/95 text-center font-mono text-[11px] text-slate-900 focus:outline-none focus:border-[#2563EB]" />`
+                              }
+                            </td>
+                            <td class="border border-slate-300 px-1.5 py-1 text-center font-mono text-[11px]">
+                              ${
+                                r.hasMasterNis
+                                  ? `<span title="Tersinkron dari Data Murid" class="font-semibold text-slate-700">${escapeHtml(r.nis)}</span>`
+                                  : `<input type="text" inputmode="numeric" data-rc-nis="${escapeHtml(r.studentId)}" data-rc-orig="${escapeHtml(r.nis || "")}" value="${escapeHtml(r.nis || "")}" placeholder="-" title="Opsional: isi NIS murid lalu Simpan Perubahan agar otomatis tersinkron ke Data Murid & Rapor" class="w-20 px-1.5 py-0.5 rounded-lg border border-slate-300 bg-white/95 text-center font-mono text-[11px] text-slate-900 focus:outline-none focus:border-[#2563EB]" />`
+                              }
+                            </td>
                             ${
                               slmCount === 0
                                 ? `<td class="border border-slate-300 px-2 py-1.5 text-center text-slate-400">-</td>`
@@ -564,7 +600,7 @@ export function renderStudentReportPage() {
             </tbody>
             <tfoot>
               <tr class="bg-slate-100 font-extrabold text-xs text-slate-900">
-                <td colspan="2" class="border border-slate-300 px-3 py-2 text-center uppercase">RATA-RATA</td>
+                <td colspan="4" class="border border-slate-300 px-3 py-2 text-center uppercase">RATA-RATA</td>
                 ${
                   slmCount === 0
                     ? `<td class="border border-slate-300 px-2 py-2 text-center">-</td>`
@@ -639,6 +675,7 @@ function updateComputedDomInPlace() {
     tahunPelajaran: tahun,
     configOverride: ui.draftConfig,
     draftEntries: ui.draftEntries,
+    draftIdentities: ui.draftIdentities,
     previewIncomplete: Boolean(ui.previewIncomplete)
   });
 
@@ -974,6 +1011,31 @@ export function bindStudentReportEvents(opts = {}) {
     }
   });
 
+  // NISN / NIS inline optional inputs (hanya aktif saat Data Murid masih kosong)
+  const bindIdentityInline = (selector, fieldName) => {
+    document.querySelectorAll(selector).forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const { scope } = resolveCurrentScope();
+        const sid = inp.getAttribute(fieldName === "nisn" ? "data-rc-nisn" : "data-rc-nis");
+        if (!sid) return;
+        const origVal = inp.getAttribute("data-rc-orig") || "";
+        if (!ui.baselineIdentities[sid]) ui.baselineIdentities[sid] = {};
+        if (!(fieldName in ui.baselineIdentities[sid])) {
+          ui.baselineIdentities[sid][fieldName] = origVal;
+        }
+        ui.draftIdentities[sid] = {
+          ...(ui.draftIdentities[sid] || {}),
+          [fieldName]: cleanIdentityCode(inp.value)
+        };
+        syncReportDirtyFlag(scope);
+        const dirtySlot = document.querySelector("[data-rc-dirty-slot]");
+        if (dirtySlot) dirtySlot.innerHTML = renderDirtyPillHtml(ui.dirty);
+      });
+    });
+  };
+  bindIdentityInline("[data-rc-nisn]", "nisn");
+  bindIdentityInline("[data-rc-nis]", "nis");
+
   // Save All Changes
   document.getElementById("btnRcSaveAll")?.addEventListener("click", async () => {
     const { tahun, semester, kelas, mapel, scope } = resolveCurrentScope();
@@ -1003,10 +1065,37 @@ export function bindStudentReportEvents(opts = {}) {
         entriesMap: ui.draftEntries
       });
 
+      const identityUpdates = [];
+      Object.entries(ui.draftIdentities || {}).forEach(([sid, fields]) => {
+        if (!fields || typeof fields !== "object") return;
+        const base = ui.baselineIdentities?.[sid] || { nisn: "", nis: "" };
+        const patch = { student_id: sid };
+        let changed = false;
+        if ("nisn" in fields && cleanIdentityCode(fields.nisn) !== cleanIdentityCode(base.nisn)) {
+          patch.nisn = cleanIdentityCode(fields.nisn);
+          changed = true;
+        }
+        if ("nis" in fields && cleanIdentityCode(fields.nis) !== cleanIdentityCode(base.nis)) {
+          patch.nis = cleanIdentityCode(fields.nis);
+          changed = true;
+        }
+        if (changed) identityUpdates.push(patch);
+      });
+
+      let identityOk = true;
+      if (identityUpdates.length > 0) {
+        const resId = await saveStudentIdentityFieldsBatch({
+          supabaseClient: getSupabaseClient(),
+          studentsList: state.data.students,
+          updates: identityUpdates
+        });
+        identityOk = resId.savedToStudents > 0 || !resId.error;
+      }
+
       resetReportDraftFromSaved(scope, ui);
       ui.lastSavedAt = new Date().toISOString();
 
-      if (resCfg.syncedRemote && resEnt.syncedRemote) {
+      if (resCfg.syncedRemote && resEnt.syncedRemote && identityOk) {
         showToast("Laporan Hasil Belajar berhasil disimpan ke server SAPA.", "success");
       } else {
         showToast(
@@ -1030,6 +1119,7 @@ export function bindStudentReportEvents(opts = {}) {
       mataPelajaran: mapel,
       configOverride: ui.draftConfig,
       draftEntries: ui.draftEntries,
+      draftIdentities: ui.draftIdentities,
       previewIncomplete: Boolean(ui.previewIncomplete)
     };
   };

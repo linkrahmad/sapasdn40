@@ -14,6 +14,9 @@ import {
   normalizeMapelKey,
   matchesCanonicalMapel,
   matchStudentRecord,
+  cleanIdentityCode,
+  resolveEffectiveStudentNisn,
+  resolveEffectiveStudentNis,
   stableSerialize
 } from "./reportKeys.js";
 
@@ -814,6 +817,7 @@ export function computeStudentReportData({
   tahunPelajaran,
   configOverride = null,
   draftEntries = null,
+  draftIdentities = null,
   previewIncomplete = false,
   dataSource = null
 }) {
@@ -889,6 +893,9 @@ export function computeStudentReportData({
   const sessions = Array.isArray(ds.exam_sessions) ? ds.exam_sessions : [];
   const attendanceRecords = Array.isArray(ds.attendance) ? ds.attendance : [];
   const storedEntries = getStoredReportEntries(ds);
+  const storedLedgerOverrides = Array.isArray(ds.report_card_ledger_overrides)
+    ? ds.report_card_ledger_overrides
+    : [];
 
   function getLatestScoreForStudent(studentId, assessments) {
     for (const asm of assessments) {
@@ -945,6 +952,20 @@ export function computeStudentReportData({
       return eScope === targetScope && matchStudentRecord(e, st);
     });
     const draftEntry = draftEntries && draftEntries[st.id] ? draftEntries[st.id] : null;
+    const draftIdn = draftIdentities && draftIdentities[st.id] ? draftIdentities[st.id] : null;
+    const ledgerOv = storedLedgerOverrides.find(
+      (o) =>
+        (!o.tahun_pelajaran || normalizeTahunPelajaran(o.tahun_pelajaran) === normTahun) &&
+        (!o.semester || normalizeSemester(o.semester) === normSem) &&
+        (!o.kelas || normalizeKelasKey(o.kelas, ds.classes) === normKelas) &&
+        matchStudentRecord(o, st)
+    );
+    const nisnResolved = resolveEffectiveStudentNisn(st, ledgerOv);
+    const nisResolved = resolveEffectiveStudentNis(st, ledgerOv);
+    const effectiveNisn =
+      draftIdn && "nisn" in draftIdn ? cleanIdentityCode(draftIdn.nisn) : nisnResolved.value;
+    const effectiveNis =
+      draftIdn && "nis" in draftIdn ? cleanIdentityCode(draftIdn.nis) : nisResolved.value;
     const legacyEntry = getManualFallbackEntry(
       {
         student: st,
@@ -1043,6 +1064,10 @@ export function computeStudentReportData({
       no: idx + 1,
       studentId: st.id,
       namaLengkap: st.nama_lengkap,
+      nisn: effectiveNisn,
+      nis: effectiveNis,
+      hasMasterNisn: nisnResolved.hasMaster,
+      hasMasterNis: nisResolved.hasMaster,
       jenisKelamin: st.jenis_kelamin || "L",
       slmScores,
       avgSlm,

@@ -1,7 +1,9 @@
 import { state, triggerRender } from "../state/store.js";
+import { getSupabaseClient } from "../lib/supabase.js";
 import { escapeHtml, showToast, formatIndonesianFullDate } from "../utils/formatters.js";
 import { getAllowedClasses } from "../utils/permissions.js";
 import { fetchAllData } from "../services/dataService.js";
+import { cleanIdentityCode, saveStudentIdentityFieldsBatch } from "../utils/reportKeys.js";
 import {
   exportReportLedgerExcel,
   exportReportLedgerPdf,
@@ -338,10 +340,18 @@ export function renderReportLedgerPage() {
                             <td class="border border-slate-400 px-2 py-1.5 text-center font-semibold text-slate-700">${r.no}</td>
                             <td class="border border-slate-400 px-2.5 py-1.5 font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(r.namaLengkap)}</td>
                             <td class="border border-slate-400 px-1.5 py-1 text-center font-mono text-[11px] text-slate-700">
-                              <input type="text" data-rl-id="${escapeHtml(r.studentId)}" data-rl-field="nisn_override" value="${escapeHtml(r.nisn)}" placeholder="-" class="w-24 px-1 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-[#2563EB] bg-transparent text-center text-[11px] font-mono" />
+                              ${
+                                r.hasMasterNisn
+                                  ? `<span title="Tersinkron dari Data Murid" class="font-semibold text-slate-700">${escapeHtml(r.nisn)}</span>`
+                                  : `<input type="text" inputmode="numeric" data-rl-id="${escapeHtml(r.studentId)}" data-rl-field="nisn_override" value="${escapeHtml(r.nisn)}" placeholder="-" title="Opsional: isi NISN murid lalu Simpan Perubahan agar otomatis tersinkron ke Data Murid & Laporan" class="w-24 px-1 py-0.5 rounded border border-slate-300/80 hover:border-slate-400 focus:border-[#2563EB] bg-white/90 text-center text-[11px] font-mono text-slate-900" />`
+                              }
                             </td>
                             <td class="border border-slate-400 px-1.5 py-1 text-center font-mono text-[11px] text-slate-700">
-                              <input type="text" data-rl-id="${escapeHtml(r.studentId)}" data-rl-field="nis_override" value="${escapeHtml(r.nis)}" placeholder="-" class="w-16 px-1 py-0.5 rounded border border-transparent hover:border-slate-300 focus:border-[#2563EB] bg-transparent text-center text-[11px] font-mono" />
+                              ${
+                                r.hasMasterNis
+                                  ? `<span title="Tersinkron dari Data Murid" class="font-semibold text-slate-700">${escapeHtml(r.nis)}</span>`
+                                  : `<input type="text" inputmode="numeric" data-rl-id="${escapeHtml(r.studentId)}" data-rl-field="nis_override" value="${escapeHtml(r.nis)}" placeholder="-" title="Opsional: isi NIS murid lalu Simpan Perubahan agar otomatis tersinkron ke Data Murid & Laporan" class="w-20 px-1 py-0.5 rounded border border-slate-300/80 hover:border-slate-400 focus:border-[#2563EB] bg-white/90 text-center text-[11px] font-mono text-slate-900" />`
+                              }
                             </td>
                             ${subCols
                               .map((col) => {
@@ -537,7 +547,7 @@ export function bindReportLedgerEvents(opts = {}) {
         ...(ui.draftOverrides[sid] || {}),
         [field]:
           field === "nisn_override" || field === "nis_override"
-            ? raw
+            ? cleanIdentityCode(raw)
             : raw.trim() === ""
               ? null
               : Math.max(0, Math.floor(Number(raw) || 0))
@@ -594,6 +604,42 @@ export function bindReportLedgerEvents(opts = {}) {
     ui.saving = true;
     triggerRender();
     try {
+      const identityUpdates = [];
+      const sanitizedOverridesMap = {};
+      Object.entries(ui.draftOverrides || {}).forEach(([sid, ov]) => {
+        if (!ov || typeof ov !== "object") return;
+        const copy = { ...ov };
+        const idPatch = { student_id: sid };
+        let hasIdEdit = false;
+        if ("nisn_override" in copy) {
+          idPatch.nisn = cleanIdentityCode(copy.nisn_override);
+          hasIdEdit = true;
+        }
+        if ("nis_override" in copy) {
+          idPatch.nis = cleanIdentityCode(copy.nis_override);
+          hasIdEdit = true;
+        }
+        if (hasIdEdit) identityUpdates.push(idPatch);
+        sanitizedOverridesMap[sid] = copy;
+      });
+
+      let identityOk = true;
+      if (identityUpdates.length > 0) {
+        const resId = await saveStudentIdentityFieldsBatch({
+          supabaseClient: getSupabaseClient(),
+          studentsList: state.data.students,
+          updates: identityUpdates
+        });
+        identityOk = resId.savedToStudents > 0 || !resId.error;
+        if (resId.savedToStudents > 0 && resId.fallbackSaved === 0) {
+          // Bersihkan nisn_override/nis_override agar tidak menumpuk duplikat karena sudah tersimpan di master Data Murid
+          Object.values(sanitizedOverridesMap).forEach((ov) => {
+            if ("nisn_override" in ov) ov.nisn_override = "";
+            if ("nis_override" in ov) ov.nis_override = "";
+          });
+        }
+      }
+
       const resCfg = await saveLedgerConfig({
         ...ui.draftConfig,
         tahun_pelajaran: tahun,
@@ -604,12 +650,12 @@ export function bindReportLedgerEvents(opts = {}) {
         tahunPelajaran: tahun,
         semester,
         kelas,
-        overridesMap: ui.draftOverrides
+        overridesMap: sanitizedOverridesMap
       });
       resetLedgerDraftFromSaved(scope, ui);
       ui.draftConfig = { ...resCfg.config };
       ui.lastSavedAt = new Date().toISOString();
-      if (resCfg.syncedRemote && resOv.syncedRemote) {
+      if (resCfg.syncedRemote && resOv.syncedRemote && identityOk) {
         showToast("Rekap Nilai Rapor berhasil disimpan ke server SAPA.", "success");
       } else {
         showToast("Perubahan tersimpan di perangkat (lokal). Sinkronisasi server akan menyusul saat siap.", "warning");

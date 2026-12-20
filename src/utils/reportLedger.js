@@ -16,6 +16,9 @@ import {
   normalizeMapelKey,
   extractStudentNisn,
   extractStudentNis,
+  cleanIdentityCode,
+  resolveEffectiveStudentNisn,
+  resolveEffectiveStudentNis,
   matchStudentRecord,
   stableSerialize
 } from "./reportKeys.js";
@@ -188,8 +191,8 @@ export function getSavedLedgerOverridesMapForScope({ tahunPelajaran, semester, k
     const sOv = parseNonNegIntOrNull(o.sakit_override);
     const iOv = parseNonNegIntOrNull(o.izin_override);
     const aOv = parseNonNegIntOrNull(o.alpa_override);
-    const nisnOv = String(o.nisn_override || "").trim();
-    const nisOv = String(o.nis_override || "").trim();
+    const nisnOv = cleanIdentityCode(o.nisn_override);
+    const nisOv = cleanIdentityCode(o.nis_override);
     if (sOv !== null || iOv !== null || aOv !== null || nisnOv || nisOv) {
       map[sid] = {
         sakit_override: sOv,
@@ -226,8 +229,8 @@ export function buildLedgerBaselineSnapshot({ config, overridesMap = {} } = {}) 
       const s = parseNonNegIntOrNull(o.sakit_override);
       const i = parseNonNegIntOrNull(o.izin_override);
       const a = parseNonNegIntOrNull(o.alpa_override);
-      const nisn = String(o.nisn_override || "").trim();
-      const nis = String(o.nis_override || "").trim();
+      const nisn = cleanIdentityCode(o.nisn_override);
+      const nis = cleanIdentityCode(o.nis_override);
       if (s !== null || i !== null || a !== null || nisn || nis) {
         cleanOverrides[String(sid).trim()] = {
           sakit_override: s,
@@ -710,21 +713,29 @@ export function computeReportLedgerData({
       (effIzinOv !== null && effIzinOv !== undefined && effIzinOv !== "") ||
       (effAlpaOv !== null && effAlpaOv !== undefined && effAlpaOv !== "");
 
-    const nisn =
-      (draftOv && "nisn_override" in draftOv ? draftOv.nisn_override : storedOv?.nisn_override) ||
-      extractStudentNisn(stu) ||
-      "";
-    const nis =
-      (draftOv && "nis_override" in draftOv ? draftOv.nis_override : storedOv?.nis_override) ||
-      extractStudentNis(stu) ||
-      "";
+    const nisnResolved = resolveEffectiveStudentNisn(stu, storedOv);
+    const nisResolved = resolveEffectiveStudentNis(stu, storedOv);
+    const hasDraftNisn = Boolean(draftOv && "nisn_override" in draftOv);
+    const hasDraftNis = Boolean(draftOv && "nis_override" in draftOv);
+    const nisn = nisnResolved.hasMaster
+      ? nisnResolved.value
+      : hasDraftNisn
+        ? cleanIdentityCode(draftOv.nisn_override)
+        : nisnResolved.value;
+    const nis = nisResolved.hasMaster
+      ? nisResolved.value
+      : hasDraftNis
+        ? cleanIdentityCode(draftOv.nis_override)
+        : nisResolved.value;
 
     return {
       no: idx + 1,
       studentId: stu.id,
       namaLengkap: stu.nama_lengkap,
-      nisn: String(nisn || "").trim(),
-      nis: String(nis || "").trim(),
+      nisn,
+      nis,
+      hasMasterNisn: nisnResolved.hasMaster,
+      hasMasterNis: nisResolved.hasMaster,
       scores,
       scoreDetails,
       validCount,
