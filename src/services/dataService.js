@@ -298,6 +298,39 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
           if (rawEnt) state.data.report_card_entries = JSON.parse(rawEnt) || [];
         } catch (_) {}
       }
+
+      // Muat report_card_ledger_configs & report_card_ledger_overrides secara graceful
+      try {
+        const lgCfgRes = await supabaseClient.from("report_card_ledger_configs").select("*");
+        if (!lgCfgRes.error && Array.isArray(lgCfgRes.data)) {
+          state.data.report_card_ledger_configs = lgCfgRes.data;
+          localStorage.setItem(storageKey("report_card_ledger_configs_v1"), JSON.stringify(lgCfgRes.data));
+        } else {
+          const rawLgCfg = localStorage.getItem(storageKey("report_card_ledger_configs_v1"));
+          if (rawLgCfg) state.data.report_card_ledger_configs = JSON.parse(rawLgCfg) || [];
+        }
+      } catch (_) {
+        try {
+          const rawLgCfg = localStorage.getItem(storageKey("report_card_ledger_configs_v1"));
+          if (rawLgCfg) state.data.report_card_ledger_configs = JSON.parse(rawLgCfg) || [];
+        } catch (_) {}
+      }
+
+      try {
+        const lgOvRes = await supabaseClient.from("report_card_ledger_overrides").select("*");
+        if (!lgOvRes.error && Array.isArray(lgOvRes.data)) {
+          state.data.report_card_ledger_overrides = lgOvRes.data;
+          localStorage.setItem(storageKey("report_card_ledger_overrides_v1"), JSON.stringify(lgOvRes.data));
+        } else {
+          const rawLgOv = localStorage.getItem(storageKey("report_card_ledger_overrides_v1"));
+          if (rawLgOv) state.data.report_card_ledger_overrides = JSON.parse(rawLgOv) || [];
+        }
+      } catch (_) {
+        try {
+          const rawLgOv = localStorage.getItem(storageKey("report_card_ledger_overrides_v1"));
+          if (rawLgOv) state.data.report_card_ledger_overrides = JSON.parse(rawLgOv) || [];
+        } catch (_) {}
+      }
     }
 
     // Muat school_settings

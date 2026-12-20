@@ -1137,6 +1137,8 @@ body.sapa-dark .sapa-template-popover [role="menuitem"]:hover {
 .sapa-rc-col-sas { background-color: #C6D9F1 !important; }
 .sapa-rc-col-had { background-color: #F2DCDB !important; }
 .sapa-rc-col-sik { background-color: #E6E0EC !important; }
+.sapa-rl-header { background-color: #DBEEF4 !important; }
+body.sapa-dark .sapa-rl-header { background-color: rgba(219, 238, 244, 0.22) !important; color: #e0f2fe !important; }
 
 body.sapa-dark .sapa-rc-col-slm { background-color: rgba(252, 213, 181, 0.22) !important; color: #fed7aa !important; }
 body.sapa-dark .sapa-rc-col-sts { background-color: rgba(235, 241, 222, 0.18) !important; color: #d9f99d !important; }
@@ -1156,7 +1158,8 @@ body.sapa-dark .sapa-rc-col-sik input {
   .no-print {
     display: none !important;
   }
-  #rcPrintableSheet {
+  #rcPrintableSheet,
+  #rlPrintableSheet {
     border: none !important;
     box-shadow: none !important;
     padding: 0 !important;
@@ -1164,7 +1167,9 @@ body.sapa-dark .sapa-rc-col-sik input {
     color: #0f172a !important;
   }
   .sapa-rc-table th,
-  .sapa-rc-table td {
+  .sapa-rc-table td,
+  .sapa-rl-table th,
+  .sapa-rl-table td {
     font-family: "Times New Roman", Times, serif !important;
     color: #0f172a !important;
     -webkit-print-color-adjust: exact !important;

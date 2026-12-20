@@ -20,6 +20,7 @@ import {
   computeSasRekapData
 } from "../utils/sasRekap.js";
 import { renderStudentReportPage, bindStudentReportEvents } from "./StudentReportPage.js";
+import { renderReportLedgerPage, bindReportLedgerEvents } from "./ReportCardLedgerPage.js";
 
 function getActiveRekapMode() {
   const m = state.activeMenu;
@@ -28,6 +29,7 @@ function getActiveRekapMode() {
   if (m === "rekap_sas") return "sas";
   if (m === "rekap_other") return "other";
   if (m === "rekap_report") return "report";
+  if (m === "rekap_ledger") return "ledger";
   return "slm";
 }
 
@@ -56,11 +58,14 @@ export function renderRekapPage() {
     { id: "rekap_sas_pkg", label: "Sumatif Akhir Semester", active: mode === "sas_pkg" },
     { id: "rekap_other", label: "Rekap Khusus / Remedial", active: mode === "other" },
     { id: "rekap_sas", label: "Laporan Sumatif Akhir", active: mode === "sas" },
-    { id: "rekap_report", label: "Laporan Hasil Belajar Murid", active: mode === "report" }
+    { id: "rekap_report", label: "Laporan Hasil Belajar Murid", active: mode === "report" },
+    { id: "rekap_ledger", label: "Rekap Nilai Rapor", active: mode === "ledger" }
   ];
 
   let bodyHtml = "";
-  if (mode === "report") {
+  if (mode === "ledger") {
+    bodyHtml = renderReportLedgerPage();
+  } else if (mode === "report") {
     bodyHtml = renderStudentReportPage();
   } else if (mode === "sas") {
     bodyHtml = renderSasRekapTab(allowedClasses);
@@ -529,6 +534,10 @@ export function bindRekapEvents() {
   });
 
   const mode = getActiveRekapMode();
+  if (mode === "ledger") {
+    bindReportLedgerEvents();
+    return;
+  }
   if (mode === "report") {
     bindStudentReportEvents();
     return;

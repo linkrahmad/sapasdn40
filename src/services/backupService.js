@@ -24,6 +24,8 @@ const RESTORE_TABLE_ALLOWLIST = new Set([
   "student_manual_scores",
   "report_card_configs",
   "report_card_entries",
+  "report_card_ledger_configs",
+  "report_card_ledger_overrides",
   "backup_restore_logs"
 ]);
 
@@ -32,7 +34,7 @@ const RESTORE_COLUMN_ALLOWLIST = {
   subjects: new Set(["id", "nama_mapel", "kode_mapel", "is_active", "created_at"]),
   students: new Set([
     "id", "nama_lengkap", "jenis_kelamin", "kelas", "token", "access_code",
-    "foto_url", "is_active", "is_blocked", "active_session_id", "active_device_info",
+    "nisn", "nis", "foto_url", "is_active", "is_blocked", "active_session_id", "active_device_info",
     "last_active_at", "created_at"
   ]),
   profiles: new Set([
@@ -83,6 +85,18 @@ const RESTORE_COLUMN_ALLOWLIST = {
   report_card_entries: new Set([
     "id", "tahun_pelajaran", "semester", "kelas", "mata_pelajaran", "student_id",
     "sikap", "kehadiran_override", "catatan", "history_json",
+    "updated_by", "created_at", "updated_at"
+  ]),
+  report_card_ledger_configs: new Set([
+    "id", "tahun_pelajaran", "semester", "kelas", "rank_basis",
+    "school_label", "kelas_label", "nama_kepsek", "nip_kepsek",
+    "jabatan_wali", "nama_wali", "nip_wali", "tempat_cetak", "tanggal_cetak_iso",
+    "print_meta_json", "updated_by", "created_at", "updated_at"
+  ]),
+  report_card_ledger_overrides: new Set([
+    "id", "tahun_pelajaran", "semester", "kelas", "student_id",
+    "sakit_override", "izin_override", "alpa_override",
+    "nisn_override", "nis_override", "catatan", "history_json",
     "updated_by", "created_at", "updated_at"
   ])
 };
@@ -217,7 +231,9 @@ export function getLiveBackupModuleCounts() {
       (d.exam_sessions || []).length +
       (d.student_manual_scores || []).length +
       (d.report_card_configs || []).length +
-      (d.report_card_entries || []).length
+      (d.report_card_entries || []).length +
+      (d.report_card_ledger_configs || []).length +
+      (d.report_card_ledger_overrides || []).length
   };
 }
 
@@ -240,7 +256,9 @@ function getBackupCountsFromModules(modulesObj = {}) {
       (Array.isArray(modulesObj.results?.exam_sessions) ? modulesObj.results.exam_sessions.length : 0) +
       (Array.isArray(modulesObj.results?.student_manual_scores) ? modulesObj.results.student_manual_scores.length : 0) +
       (Array.isArray(modulesObj.results?.report_card_configs) ? modulesObj.results.report_card_configs.length : 0) +
-      (Array.isArray(modulesObj.results?.report_card_entries) ? modulesObj.results.report_card_entries.length : 0)
+      (Array.isArray(modulesObj.results?.report_card_entries) ? modulesObj.results.report_card_entries.length : 0) +
+      (Array.isArray(modulesObj.results?.report_card_ledger_configs) ? modulesObj.results.report_card_ledger_configs.length : 0) +
+      (Array.isArray(modulesObj.results?.report_card_ledger_overrides) ? modulesObj.results.report_card_ledger_overrides.length : 0)
   };
 }
 
@@ -348,7 +366,9 @@ export async function buildBackupPayload(selectedModuleKeys, backupType = "full"
       exam_sessions: d.exam_sessions || [],
       student_manual_scores: d.student_manual_scores || [],
       report_card_configs: d.report_card_configs || [],
-      report_card_entries: d.report_card_entries || []
+      report_card_entries: d.report_card_entries || [],
+      report_card_ledger_configs: d.report_card_ledger_configs || [],
+      report_card_ledger_overrides: d.report_card_ledger_overrides || []
     };
   }
 
@@ -589,6 +609,8 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
       await clearTableBeforeReplace(supabaseClient, "student_manual_scores");
       await clearTableBeforeReplace(supabaseClient, "report_card_entries");
       await clearTableBeforeReplace(supabaseClient, "report_card_configs");
+      await clearTableBeforeReplace(supabaseClient, "report_card_ledger_overrides");
+      await clearTableBeforeReplace(supabaseClient, "report_card_ledger_configs");
     }
     if (modulesToRestore.includes("attendance")) {
       await clearTableBeforeReplace(supabaseClient, "attendance");
@@ -724,7 +746,9 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
     const resManual = await upsertRowsWithFallback(supabaseClient, "student_manual_scores", mods.results.student_manual_scores || []);
     const resRcCfg = await upsertRowsWithFallback(supabaseClient, "report_card_configs", mods.results.report_card_configs || []);
     const resRcEnt = await upsertRowsWithFallback(supabaseClient, "report_card_entries", mods.results.report_card_entries || []);
-    warnings.push(...resSes.warnings, ...resManual.warnings, ...resRcCfg.warnings, ...resRcEnt.warnings);
+    const resLgCfg = await upsertRowsWithFallback(supabaseClient, "report_card_ledger_configs", mods.results.report_card_ledger_configs || []);
+    const resLgOv = await upsertRowsWithFallback(supabaseClient, "report_card_ledger_overrides", mods.results.report_card_ledger_overrides || []);
+    warnings.push(...resSes.warnings, ...resManual.warnings, ...resRcCfg.warnings, ...resRcEnt.warnings, ...resLgCfg.warnings, ...resLgOv.warnings);
     try {
       localStorage.setItem(storageKey("manual_scores_v1"), JSON.stringify(mods.results.student_manual_scores || []));
       if (Array.isArray(mods.results.report_card_configs)) {
@@ -733,8 +757,14 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
       if (Array.isArray(mods.results.report_card_entries)) {
         localStorage.setItem(storageKey("report_card_entries_v1"), JSON.stringify(mods.results.report_card_entries));
       }
+      if (Array.isArray(mods.results.report_card_ledger_configs)) {
+        localStorage.setItem(storageKey("report_card_ledger_configs_v1"), JSON.stringify(mods.results.report_card_ledger_configs));
+      }
+      if (Array.isArray(mods.results.report_card_ledger_overrides)) {
+        localStorage.setItem(storageKey("report_card_ledger_overrides_v1"), JSON.stringify(mods.results.report_card_ledger_overrides));
+      }
     } catch (_) {}
-    restoredCounts.results = resSes.count + resManual.count + resRcCfg.count + resRcEnt.count;
+    restoredCounts.results = resSes.count + resManual.count + resRcCfg.count + resRcEnt.count + resLgCfg.count + resLgOv.count;
   }
 
   report(95, "Menyegarkan data aplikasi dari server SAPA...");

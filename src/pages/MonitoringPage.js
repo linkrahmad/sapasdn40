@@ -1,8 +1,9 @@
 import { FORCE_LOGOUT_PREFIX, channelName } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, showToast } from "../utils/formatters.js";
-import { getAllowedClasses, getAllowedAssessmentsForStaff, getStudentDeviceConnectionStatus, isAssessmentForClass, getSubjectShortLabel, isStudentActive } from "../utils/permissions.js";
+import { escapeHtml, showToast, matchesSemesterFilter } from "../utils/formatters.js";
+import { normalizeJenisSumatif } from "../lib/config.js";
+import { getAllowedClasses, getAllowedSubjects, getAllowedAssessmentsForStaff, getStudentDeviceConnectionStatus, isAssessmentForClass, getSubjectShortLabel, isStudentActive } from "../utils/permissions.js";
 import { countAnsweredQuestions, evaluateQuestionScore } from "../utils/scoring.js";
 import { fetchAllData } from "../services/dataService.js";
 
@@ -36,10 +37,40 @@ function computeQuestionBreakdown(qList, ansMap) {
 export function renderMonitoringPage() {
   const allowedClasses = getAllowedClasses();
   const allowedAsms = getAllowedAssessmentsForStaff();
+  const allowedSubjects = getAllowedSubjects().filter((s) => s !== "LAINNYA (ISI MANUAL)");
+  const dynamicMapels = Array.from(
+    new Set([
+      ...allowedSubjects,
+      ...allowedAsms.map((a) => String(a.mata_pelajaran || "").trim().toUpperCase()).filter(Boolean)
+    ])
+  ).sort((a, b) => a.localeCompare(b, "id"));
+
   const fClass = state.filters.monClass || "ALL";
-  const fJudul = state.filters.monJudul || "ALL";
+  const fSemester = state.filters.monSemester || "ALL";
+  const fMapel = state.filters.monMapel || "ALL";
+  const fJenis = state.filters.monJenis || "ALL";
+  let fJudul = state.filters.monJudul || "ALL";
   const fOnline = state.filters.monOnlineStatus || "ALL";
   const fSearch = String(state.filters.monSearch || "").trim().toLowerCase();
+
+  const filteredAsms = allowedAsms.filter((a) => {
+    if (fClass !== "ALL" && !isAssessmentForClass(a, fClass)) return false;
+    if (fSemester !== "ALL" && !matchesSemesterFilter(a.semester, fSemester)) return false;
+    if (fMapel !== "ALL" && String(a.mata_pelajaran || "").trim().toUpperCase() !== String(fMapel).trim().toUpperCase()) return false;
+    if (fJenis !== "ALL" && normalizeJenisSumatif(a.jenis_sumatif) !== fJenis) return false;
+    return true;
+  });
+
+  if (fJudul !== "ALL" && !filteredAsms.some((a) => String(a.id) === String(fJudul))) {
+    fJudul = "ALL";
+    state.filters.monJudul = "ALL";
+  }
+
+  const hasSpecificAsmFilter = fSemester !== "ALL" || fMapel !== "ALL" || fJenis !== "ALL" || fJudul !== "ALL";
+  const targetAsms =
+    fJudul === "ALL"
+      ? filteredAsms.filter((a) => a.is_active)
+      : filteredAsms.filter((a) => String(a.id) === String(fJudul));
 
   const rows = [];
   const students = state.data.students.filter((s) => {
@@ -50,9 +81,6 @@ export function renderMonitoringPage() {
     return true;
   });
 
-  const classFilteredAsms = fClass === "ALL" ? allowedAsms : allowedAsms.filter((a) => isAssessmentForClass(a, fClass));
-  const targetAsms = fJudul === "ALL" ? classFilteredAsms.filter((a) => a.is_active) : classFilteredAsms.filter((a) => String(a.id) === String(fJudul));
-
   students.forEach((stu) => {
     const dev = getStudentDeviceConnectionStatus(stu);
     if (fOnline === "ONLINE" && !dev.isOnline) return;
@@ -61,7 +89,9 @@ export function renderMonitoringPage() {
     const stuAsms = targetAsms.filter((a) => isAssessmentForClass(a, stu.kelas));
 
     if (stuAsms.length === 0) {
-      rows.push({ stu, dev, asm: null, ses: null, answered: 0, totalQ: 0, breakdown: { correct: 0, wrong: 0, unanswered: 0, total: 0 } });
+      if (!hasSpecificAsmFilter) {
+        rows.push({ stu, dev, asm: null, ses: null, answered: 0, totalQ: 0, breakdown: { correct: 0, wrong: 0, unanswered: 0, total: 0 } });
+      }
     } else {
       stuAsms.forEach((asm) => {
         const ses = state.data.exam_sessions.find(
@@ -99,41 +129,65 @@ export function renderMonitoringPage() {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <select id="mon-filter-class" class="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="mon-filter-class" class="min-h-[40px] min-w-[130px] flex-1 sm:flex-initial px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
             <option value="ALL">Semua Kelas</option>
             ${allowedClasses.map((c) => `<option value="${escapeHtml(c)}" ${fClass === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
           </select>
-          <select id="mon-filter-judul" class="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
-            <option value="ALL">Semua Asesmen Aktif</option>
-            ${classFilteredAsms.map((a) => `<option value="${a.id}" ${String(fJudul) === String(a.id) ? "selected" : ""}>${escapeHtml(getSubjectShortLabel(a.mata_pelajaran))} — ${escapeHtml(a.judul)}</option>`).join("")}
+          <select id="mon-filter-semester" class="min-h-[40px] min-w-[135px] flex-1 sm:flex-initial px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
+            <option value="ALL" ${fSemester === "ALL" ? "selected" : ""}>Semua Semester</option>
+            <option value="1 (Ganjil)" ${fSemester === "1 (Ganjil)" ? "selected" : ""}>Ganjil</option>
+            <option value="2 (Genap)" ${fSemester === "2 (Genap)" ? "selected" : ""}>Genap</option>
           </select>
-          <select id="mon-filter-online" class="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
+          <select id="mon-filter-mapel" class="min-h-[40px] min-w-[150px] flex-1 sm:flex-initial px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
+            <option value="ALL" ${fMapel === "ALL" ? "selected" : ""}>Semua Mapel</option>
+            ${dynamicMapels
+              .map((m) => {
+                const shortLbl = getSubjectShortLabel(m);
+                const lbl = shortLbl && shortLbl !== m ? `${shortLbl} — ${m}` : m;
+                return `<option value="${escapeHtml(m)}" ${fMapel === m ? "selected" : ""}>${escapeHtml(lbl)}</option>`;
+              })
+              .join("")}
+          </select>
+          <select id="mon-filter-jenis" class="min-h-[40px] min-w-[150px] flex-1 sm:flex-initial px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
+            <option value="ALL" ${fJenis === "ALL" ? "selected" : ""}>Semua Asesmen</option>
+            <option value="Sumatif Lingkup Materi" ${fJenis === "Sumatif Lingkup Materi" ? "selected" : ""}>Lingkup Materi</option>
+            <option value="Sumatif Tengah Semester" ${fJenis === "Sumatif Tengah Semester" ? "selected" : ""}>Tengah Semester</option>
+            <option value="Sumatif Akhir Semester" ${fJenis === "Sumatif Akhir Semester" ? "selected" : ""}>Akhir Semester</option>
+            <option value="Lainnya" ${fJenis === "Lainnya" ? "selected" : ""}>Asesmen Tambahan</option>
+          </select>
+          <select id="mon-filter-judul" class="min-h-[40px] min-w-[185px] flex-1 sm:flex-initial px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
+            <option value="ALL">Semua Asesmen Aktif</option>
+            ${filteredAsms
+              .map((a) => `<option value="${a.id}" ${String(fJudul) === String(a.id) ? "selected" : ""}>${escapeHtml(getSubjectShortLabel(a.mata_pelajaran))} — ${escapeHtml(a.judul)}</option>`)
+              .join("")}
+          </select>
+          <select id="mon-filter-online" class="min-h-[40px] min-w-[165px] flex-1 sm:flex-initial px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
             <option value="ALL" ${fOnline === "ALL" ? "selected" : ""}>Semua Status Perangkat</option>
             <option value="ONLINE" ${fOnline === "ONLINE" ? "selected" : ""}>Online</option>
             <option value="OFFLINE" ${fOnline === "OFFLINE" ? "selected" : ""}>Offline</option>
           </select>
           <input type="text" id="mon-filter-search" value="${escapeHtml(state.filters.monSearch)}" placeholder="Cari nama murid..."
-            class="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs" />
+            class="min-h-[40px] min-w-[180px] flex-1 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs" />
         </div>
       </div>
 
-      <div class="sapa-table-wrap">
-        <table class="sapa-table">
+      <div class="w-full overflow-x-auto rounded-xl border border-slate-200/80">
+        <table class="sapa-table w-full min-w-[780px]">
           <thead>
             <tr>
-              <th>Murid &amp; Kelas</th>
-              <th>Paket Asesmen</th>
-              <th class="text-center">Progres Soal</th>
-              <th class="text-center">Status Ujian</th>
-              <th class="text-center">Pelanggaran</th>
-              <th class="text-right">Kontrol Pengawas</th>
+              <th class="px-3 py-2.5">Murid &amp; Kelas</th>
+              <th class="px-3 py-2.5">Paket Asesmen</th>
+              <th class="px-2.5 py-2.5 text-center whitespace-nowrap">Progres Soal</th>
+              <th class="px-2.5 py-2.5 text-center whitespace-nowrap">Status Ujian</th>
+              <th class="px-2.5 py-2.5 text-center whitespace-nowrap">Pelanggaran</th>
+              <th class="px-3 py-2.5 text-right min-w-[235px] whitespace-nowrap">Kontrol Pengawas</th>
             </tr>
           </thead>
           <tbody>
             ${
               rows.length === 0
-                ? `<tr><td colspan="6" class="py-8 text-center text-slate-400">Tidak ada data sesi monitoring.</td></tr>`
+                ? `<tr><td colspan="6" class="py-8 text-center text-slate-400">Tidak ada data sesi monitoring yang cocok dengan filter.</td></tr>`
                 : rows
                     .map(({ stu, dev, asm, ses, totalQ, breakdown }) => {
                       const bd = breakdown || { correct: 0, wrong: 0, unanswered: totalQ, total: totalQ };
@@ -148,12 +202,18 @@ export function renderMonitoringPage() {
                           : "bg-slate-100 text-slate-600";
                       return `
                         <tr>
-                          <td>
+                          <td class="px-3 py-2.5">
                             <div class="font-bold text-slate-900">${escapeHtml(stu.nama_lengkap)}</div>
                             <div class="text-[11px] text-slate-500">${escapeHtml(stu.kelas)} &bull; <span class="${dev.isOnline ? "text-emerald-600 font-semibold" : ""}">${dev.isOnline ? "Online" : "Offline"}</span></div>
                           </td>
-                          <td class="text-xs font-medium text-slate-700">${escapeHtml(asm?.judul || "-")}</td>
-                          <td class="text-center">
+                          <td class="px-3 py-2.5 text-xs font-medium text-slate-700">
+                            ${
+                              asm
+                                ? `<div>${escapeHtml(asm.judul || "-")}</div><div class="text-[10px] text-slate-400">${escapeHtml(getSubjectShortLabel(asm.mata_pelajaran))}</div>`
+                                : "-"
+                            }
+                          </td>
+                          <td class="px-2.5 py-2.5 text-center">
                             <span title="Benar: ${bd.correct} | Salah: ${bd.wrong} | Belum Dijawab: ${bd.unanswered} | Total Soal: ${bd.total}"
                               class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-extrabold sapa-tabular">
                               <span class="sapa-mon-correct text-emerald-600">${bd.correct}</span>
@@ -165,27 +225,29 @@ export function renderMonitoringPage() {
                               <span class="sapa-mon-total text-slate-900">${bd.total}</span>
                             </span>
                           </td>
-                          <td class="text-center">
+                          <td class="px-2.5 py-2.5 text-center">
                             <span class="sapa-badge-nowrap px-2.5 py-1 rounded-lg text-[11px] font-bold ${stBadge}">
                               ${escapeHtml(st.replace(/_/g, " ").toUpperCase())}
                             </span>
                             ${stu.is_blocked ? `<div class="text-[10px] font-bold text-rose-600 mt-0.5">AKUN TERBLOKIR</div>` : ""}
                           </td>
-                          <td class="text-center font-bold sapa-tabular ${Number(ses?.pelanggaran_fokus || 0) > 0 ? "text-rose-600" : "text-slate-500"}">
+                          <td class="px-2.5 py-2.5 text-center font-bold sapa-tabular ${Number(ses?.pelanggaran_fokus || 0) > 0 ? "text-rose-600" : "text-slate-500"}">
                             ${ses?.pelanggaran_fokus || 0}x
                           </td>
-                          <td class="text-right space-x-1 whitespace-nowrap">
-                            <button type="button" data-mon-block="${stu.id}" class="px-2.5 py-1.5 rounded-xl ${
-                              stu.is_blocked ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"
-                            } text-xs font-semibold">${stu.is_blocked ? "Buka Blokir" : "Blokir"}</button>
-                            <button type="button" data-mon-reset-dev="${stu.id}" title="Reset sesi login/perangkat tanpa menghapus jawaban ujian"
-                              class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Reset Sesi</button>
-                            ${
-                              ses
-                                ? `<button type="button" data-mon-reset-exam="${ses.id}" data-mon-stu="${stu.id}" data-mon-asm="${asm?.id || ""}" title="Hapus jawaban & hasil khusus pada paket asesmen ini saja"
-                                    class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 text-xs font-semibold">Reset Ujian</button>`
-                                : ""
-                            }
+                          <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div class="inline-flex items-center justify-end gap-1.5 flex-nowrap">
+                              <button type="button" data-mon-block="${stu.id}" class="px-2.5 py-1.5 rounded-xl ${
+                                stu.is_blocked ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"
+                              } text-xs font-semibold shrink-0">${stu.is_blocked ? "Buka Blokir" : "Blokir"}</button>
+                              <button type="button" data-mon-reset-dev="${stu.id}" title="Reset sesi login/perangkat tanpa menghapus jawaban ujian"
+                                class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0">Reset Sesi</button>
+                              ${
+                                ses
+                                  ? `<button type="button" data-mon-reset-exam="${ses.id}" data-mon-stu="${stu.id}" data-mon-asm="${asm?.id || ""}" title="Hapus jawaban & hasil khusus pada paket asesmen ini saja"
+                                      class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 text-xs font-semibold shrink-0">Reset Ujian</button>`
+                                  : ""
+                              }
+                            </div>
                           </td>
                         </tr>
                       `;
@@ -260,6 +322,21 @@ async function broadcastStudentControl(supabaseClient, studentId, action, extra 
 export function bindMonitoringEvents() {
   document.getElementById("mon-filter-class")?.addEventListener("change", (e) => {
     state.filters.monClass = e.target.value;
+    state.filters.monJudul = "ALL";
+    triggerRender();
+  });
+  document.getElementById("mon-filter-semester")?.addEventListener("change", (e) => {
+    state.filters.monSemester = e.target.value;
+    state.filters.monJudul = "ALL";
+    triggerRender();
+  });
+  document.getElementById("mon-filter-mapel")?.addEventListener("change", (e) => {
+    state.filters.monMapel = e.target.value;
+    state.filters.monJudul = "ALL";
+    triggerRender();
+  });
+  document.getElementById("mon-filter-jenis")?.addEventListener("change", (e) => {
+    state.filters.monJenis = e.target.value;
     state.filters.monJudul = "ALL";
     triggerRender();
   });

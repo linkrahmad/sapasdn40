@@ -3,6 +3,7 @@ import { formatScoreNumber, formatIndonesianFullDate, showToast, formatSemesterD
 import { getAllowedClasses, isStudentActive } from "../utils/permissions.js";
 import { getResolvedPrintSignatureContext } from "./printIdentityService.js";
 import { computeStudentReportData, normalizeSemesterTitle } from "../utils/reportCard.js";
+import { computeReportLedgerData } from "../utils/reportLedger.js";
 
 /**
  * Mencegah Excel/CSV Formula Injection dengan mengawali string berbahaya (=, +, -, @, \t, \r) dengan tanda kutip tunggal (').
@@ -1511,5 +1512,687 @@ export async function exportStudentReportDocx(input) {
 
   const blob = await Packer.toBlob(doc);
   downloadBlob(blob, `Laporan_Hasil_Belajar_${kelas}_${mapel.replace(/[^a-zA-Z0-9]/g, "_")}.docx`);
+  return true;
+}
+
+function buildLedgerStylesXml() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="3">
+    <numFmt numFmtId="164" formatCode="0"/>
+    <numFmt numFmtId="165" formatCode="0.0"/>
+    <numFmt numFmtId="49" formatCode="@"/>
+  </numFmts>
+  <fonts count="4">
+    <font><sz val="10"/><color rgb="FF000000"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="13"/><color rgb="FF000000"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="11"/><color rgb="FF000000"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="10"/><color rgb="FF000000"/><name val="Times New Roman"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDBEEF4"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FF000000"/></left>
+      <right style="thin"><color rgb="FF000000"/></right>
+      <top style="thin"><color rgb="FF000000"/></top>
+      <bottom style="thin"><color rgb="FF000000"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="11">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="49" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="3" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="3" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+}
+
+async function enhanceLedgerXlsxBuffer(rawArrayBuffer, meta) {
+  if (!window.JSZip || typeof DOMParser === "undefined") {
+    return new Uint8Array(rawArrayBuffer);
+  }
+  try {
+    const zip = await window.JSZip.loadAsync(rawArrayBuffer);
+    zip.file("xl/styles.xml", buildLedgerStylesXml());
+
+    const parser = new DOMParser();
+    const serializer = new XMLSerializer();
+    const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
+    const sheetFile = zip.file("xl/worksheets/sheet1.xml");
+    if (sheetFile) {
+      const sheetXml = await sheetFile.async("string");
+      const doc = parser.parseFromString(sheetXml, "application/xml");
+      const wsEl = doc.documentElement;
+
+      let sheetPr = wsEl.getElementsByTagName("sheetPr")[0];
+      if (!sheetPr) {
+        sheetPr = doc.createElementNS(NS, "sheetPr");
+        wsEl.insertBefore(sheetPr, wsEl.firstChild);
+      }
+      if (!sheetPr.getElementsByTagName("pageSetUpPr")[0]) {
+        const psp = doc.createElementNS(NS, "pageSetUpPr");
+        psp.setAttribute("fitToPage", "1");
+        sheetPr.appendChild(psp);
+      }
+
+      const cellStyleMap = meta.cellStyleMap || {};
+      const cells = wsEl.getElementsByTagName("c");
+      for (let i = 0; i < cells.length; i += 1) {
+        const ref = cells[i].getAttribute("r");
+        if (ref && ref in cellStyleMap) {
+          cells[i].setAttribute("s", String(cellStyleMap[ref]));
+        }
+      }
+
+      ["pageMargins", "pageSetup"].forEach((tag) => {
+        const existing = wsEl.getElementsByTagName(tag);
+        while (existing.length > 0) existing[0].parentNode.removeChild(existing[0]);
+      });
+
+      const pm = doc.createElementNS(NS, "pageMargins");
+      pm.setAttribute("left", "0.35");
+      pm.setAttribute("right", "0.35");
+      pm.setAttribute("top", "0.45");
+      pm.setAttribute("bottom", "0.45");
+      pm.setAttribute("header", "0.25");
+      pm.setAttribute("footer", "0.25");
+      wsEl.appendChild(pm);
+
+      const ps = doc.createElementNS(NS, "pageSetup");
+      ps.setAttribute("orientation", "landscape");
+      ps.setAttribute("paperSize", "9");
+      ps.setAttribute("fitToWidth", "1");
+      ps.setAttribute("fitToHeight", "0");
+      wsEl.appendChild(ps);
+
+      zip.file("xl/worksheets/sheet1.xml", serializer.serializeToString(doc));
+    }
+
+    const wbFile = zip.file("xl/workbook.xml");
+    if (wbFile) {
+      const wbXml = await wbFile.async("string");
+      const wbDoc = parser.parseFromString(wbXml, "application/xml");
+      const wbEl = wbDoc.documentElement;
+      const oldDn = wbEl.getElementsByTagName("definedNames");
+      while (oldDn.length > 0) oldDn[0].parentNode.removeChild(oldDn[0]);
+
+      const dns = wbDoc.createElementNS(NS, "definedNames");
+      const dn = wbDoc.createElementNS(NS, "definedName");
+      dn.setAttribute("name", "_xlnm.Print_Titles");
+      dn.setAttribute("localSheetId", "0");
+      dn.textContent = `'${meta.sheetName || "REKAP NILAI RAPOR"}'!$7:$10`;
+      dns.appendChild(dn);
+
+      const calcPr = wbEl.getElementsByTagName("calcPr")[0];
+      if (calcPr) wbEl.insertBefore(dns, calcPr);
+      else wbEl.appendChild(dns);
+
+      zip.file("xl/workbook.xml", serializer.serializeToString(wbDoc));
+    }
+
+    return await zip.generateAsync({ type: "uint8array" });
+  } catch (_) {
+    return new Uint8Array(rawArrayBuffer);
+  }
+}
+
+export async function exportReportLedgerExcel(input, options = {}) {
+  if (!window.XLSX) {
+    showToast("Library XLSX belum siap.", "error");
+    return false;
+  }
+
+  const ledger =
+    input && Array.isArray(input.rows) && Array.isArray(input.subjectCols) && input.config
+      ? input
+      : computeReportLedgerData(input || {});
+  const { config, subjectCols, rows } = ledger;
+
+  const tahunPelajaran = config.tahun_pelajaran || "2026/2027";
+  const semTitle = normalizeSemesterTitle(config.semester || "1 (Ganjil)");
+  const kelas = config.kelas || "";
+  const subCount = Math.max(1, subjectCols.length);
+
+  const subFirstColIdx = 4;
+  const subLastColIdx = subFirstColIdx + subCount - 1;
+  const jumColIdx = subLastColIdx + 1;
+  const rataColIdx = jumColIdx + 1;
+  const sakitColIdx = rataColIdx + 1;
+  const izinColIdx = sakitColIdx + 1;
+  const alpaColIdx = izinColIdx + 1;
+  const rankColIdx = alpaColIdx + 1;
+  const totalCols = rankColIdx + 1;
+
+  const subFirstCol = colIndexToLetter(subFirstColIdx);
+  const subLastCol = colIndexToLetter(subLastColIdx);
+  const jumCol = colIndexToLetter(jumColIdx);
+  const rataCol = colIndexToLetter(rataColIdx);
+  const sakitCol = colIndexToLetter(sakitColIdx);
+  const izinCol = colIndexToLetter(izinColIdx);
+  const alpaCol = colIndexToLetter(alpaColIdx);
+  const rankCol = colIndexToLetter(rankColIdx);
+  const rankRefCol = config.rank_basis === "jumlah" ? jumCol : rataCol;
+
+  const emptyRow = () => Array(totalCols).fill("");
+
+  // Baris 1..6 (identik REKAP Nilai Rapor_2.xlsx)
+  const r1 = emptyRow();
+  r1[0] = "LEGER NILAI RAPOR MURID";
+  const r2 = emptyRow();
+  r2[0] = `SEMESTER ${semTitle}`;
+  const r3 = emptyRow();
+  r3[0] = `TAHUN PELAJARAN ${tahunPelajaran}`;
+  const r4 = emptyRow();
+  const r5 = emptyRow();
+  r5[0] = "SEKOLAH";
+  r5[2] = `: ${config.school_label || "SD NEGERI 40 BANDA ACEH"}`;
+  const r6 = emptyRow();
+  r6[0] = "Kelas";
+  r6[2] = `: ${config.kelas_label || kelas}`;
+
+  // Baris 7..10 (Header bertingkat)
+  const r7 = emptyRow();
+  r7[0] = "NO";
+  r7[1] = "NAMA SISWA";
+  r7[2] = "NISN";
+  r7[3] = "NIS";
+  r7[subFirstColIdx] = "MATA PELAJARAN";
+  r7[sakitColIdx] = "Ketidakhadiran";
+  r7[rankColIdx] = "RANK";
+
+  const r8 = emptyRow();
+  if (subjectCols.length > 0) {
+    subjectCols.forEach((col, i) => {
+      r8[subFirstColIdx + i] = col.code;
+    });
+  } else {
+    r8[subFirstColIdx] = "-";
+  }
+  r8[jumColIdx] = "JUMLAH";
+  r8[rataColIdx] = "RATA-RATA";
+
+  const r9 = emptyRow();
+  const r10 = emptyRow();
+  r10[sakitColIdx] = "Sakit";
+  r10[izinColIdx] = "Izin";
+  r10[alpaColIdx] = "Alpa";
+
+  const aoa = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10];
+
+  const dataStartRow = 11;
+  const lastDataRow = rows.length > 0 ? dataStartRow + rows.length - 1 : dataStartRow;
+
+  rows.forEach((r, idx) => {
+    const er = dataStartRow + idx;
+    const rowArr = emptyRow();
+    rowArr[0] = r.no;
+    rowArr[1] = r.namaLengkap;
+    rowArr[2] = { t: "s", v: String(r.nisn || ""), z: "@" };
+    rowArr[3] = { t: "s", v: String(r.nis || ""), z: "@" };
+
+    if (subjectCols.length > 0) {
+      subjectCols.forEach((col, cIdx) => {
+        const val = r.scores[col.code];
+        rowArr[subFirstColIdx + cIdx] = val !== null && val !== undefined ? Number(val) : "";
+      });
+    } else {
+      rowArr[subFirstColIdx] = "";
+    }
+
+    rowArr[jumColIdx] = {
+      t: "n",
+      f: `IF(COUNT(${subFirstCol}${er}:${subLastCol}${er})=0,"",SUM(${subFirstCol}${er}:${subLastCol}${er}))`
+    };
+    rowArr[rataColIdx] = {
+      t: "n",
+      f: `IF(COUNT(${subFirstCol}${er}:${subLastCol}${er})=0,"",AVERAGE(${subFirstCol}${er}:${subLastCol}${er}))`,
+      z: "0.0"
+    };
+    rowArr[sakitColIdx] = Number.isFinite(Number(r.sakit)) ? Number(r.sakit) : 0;
+    rowArr[izinColIdx] = Number.isFinite(Number(r.izin)) ? Number(r.izin) : 0;
+    rowArr[alpaColIdx] = Number.isFinite(Number(r.alpa)) ? Number(r.alpa) : 0;
+    rowArr[rankColIdx] = {
+      t: "n",
+      f: `IF(${rankRefCol}${er}="","",RANK(${rankRefCol}${er},$${rankRefCol}$${dataStartRow}:$${rankRefCol}$${lastDataRow},0))`
+    };
+    aoa.push(rowArr);
+  });
+
+  if (rows.length === 0) {
+    const emptyMsg = emptyRow();
+    emptyMsg[1] = "Belum ada murid aktif pada kelas ini.";
+    aoa.push(emptyMsg);
+  }
+
+  // Baris Footer RATA-RATA (JUMLAH = AVERAGE, bukan SUM; Ketidakhadiran = SUM)
+  const footerRowNum = lastDataRow + 1;
+  const fRow = emptyRow();
+  fRow[1] = "RATA-RATA";
+  if (rows.length > 0) {
+    for (let c = subFirstColIdx; c <= rataColIdx; c += 1) {
+      const colL = colIndexToLetter(c);
+      fRow[c] = {
+        t: "n",
+        f: `IFERROR(AVERAGE(${colL}${dataStartRow}:${colL}${lastDataRow}),"")`,
+        z: "0.0"
+      };
+    }
+    [sakitColIdx, izinColIdx, alpaColIdx].forEach((c) => {
+      const colL = colIndexToLetter(c);
+      fRow[c] = {
+        t: "n",
+        f: `SUM(${colL}${dataStartRow}:${colL}${lastDataRow})`,
+        z: "0"
+      };
+    });
+  }
+  aoa.push(fRow);
+
+  // Blok tanda tangan
+  const tglLabel = config.tanggal_cetak_iso
+    ? formatIndonesianFullDate(config.tanggal_cetak_iso)
+    : formatIndonesianFullDate(new Date());
+
+  aoa.push(emptyRow());
+  const sigTop = emptyRow();
+  sigTop[1] = "Mengetahui,";
+  sigTop[Math.max(subLastColIdx, jumColIdx - 1)] = `${config.tempat_cetak || "Banda Aceh"}, ${tglLabel}`;
+  aoa.push(sigTop);
+
+  const sigRole = emptyRow();
+  sigRole[1] = "Kepala Sekolah";
+  sigRole[Math.max(subLastColIdx, jumColIdx - 1)] = config.jabatan_wali || `Wali ${config.kelas_label || kelas}`;
+  aoa.push(sigRole);
+
+  aoa.push(emptyRow());
+  aoa.push(emptyRow());
+  aoa.push(emptyRow());
+
+  const sigName = emptyRow();
+  sigName[1] = config.nama_kepsek || "______________________";
+  sigName[Math.max(subLastColIdx, jumColIdx - 1)] = config.nama_wali || "______________________";
+  aoa.push(sigName);
+
+  const sigNip = emptyRow();
+  sigNip[1] = `NIP. ${config.nip_kepsek || "-"}`;
+  sigNip[Math.max(subLastColIdx, jumColIdx - 1)] = `NIP. ${config.nip_wali || "-"}`;
+  aoa.push(sigNip);
+
+  const ws = safeAoaToSheet(aoa);
+  ws["!merges"] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: totalCols - 1 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: totalCols - 1 } },
+    { s: { r: 2, c: 0 }, e: { r: 2, c: totalCols - 1 } },
+    { s: { r: 6, c: 0 }, e: { r: 9, c: 0 } },
+    { s: { r: 6, c: 1 }, e: { r: 9, c: 1 } },
+    { s: { r: 6, c: 2 }, e: { r: 9, c: 2 } },
+    { s: { r: 6, c: 3 }, e: { r: 9, c: 3 } },
+    { s: { r: 6, c: subFirstColIdx }, e: { r: 6, c: rataColIdx } },
+    { s: { r: 6, c: sakitColIdx }, e: { r: 8, c: alpaColIdx } },
+    { s: { r: 6, c: rankColIdx }, e: { r: 9, c: rankColIdx } },
+    ...Array.from({ length: subCount + 2 }, (_, offset) => ({
+      s: { r: 7, c: subFirstColIdx + offset },
+      e: { r: 9, c: subFirstColIdx + offset }
+    }))
+  ];
+
+  ws["!cols"] = Array.from({ length: totalCols }, (_, idx) => {
+    if (idx === 0) return { wch: 4.5 };
+    if (idx === 1) return { wch: 28 };
+    if (idx === 2) return { wch: 13 };
+    if (idx === 3) return { wch: 8 };
+    if (idx >= subFirstColIdx && idx <= subLastColIdx) return { wch: 7.5 };
+    if (idx === jumColIdx) return { wch: 9.5 };
+    if (idx === rataColIdx) return { wch: 10.5 };
+    if (idx >= sakitColIdx && idx <= alpaColIdx) return { wch: 6.5 };
+    if (idx === rankColIdx) return { wch: 7.5 };
+    return { wch: 8 };
+  });
+
+  const cellStyleMap = {
+    A1: 1,
+    A2: 2,
+    A3: 2,
+    A5: 3,
+    C5: 3,
+    A6: 3,
+    C6: 3
+  };
+  for (let r = 7; r <= 10; r += 1) {
+    for (let c = 0; c < totalCols; c += 1) {
+      cellStyleMap[`${colIndexToLetter(c)}${r}`] = 4;
+    }
+  }
+  for (let er = dataStartRow; er <= lastDataRow; er += 1) {
+    for (let c = 0; c < totalCols; c += 1) {
+      let sIdx = 5;
+      if (c === 1) sIdx = 6;
+      else if (c === 2 || c === 3) sIdx = 7;
+      else if (c === rataColIdx) sIdx = 8;
+      cellStyleMap[`${colIndexToLetter(c)}${er}`] = sIdx;
+    }
+  }
+  for (let c = 0; c < totalCols; c += 1) {
+    let sIdx = 4;
+    if (c >= subFirstColIdx && c <= rataColIdx) sIdx = 9;
+    else if (c >= sakitColIdx && c <= alpaColIdx) sIdx = 10;
+    cellStyleMap[`${colIndexToLetter(c)}${footerRowNum}`] = sIdx;
+  }
+
+  const sheetName = "REKAP NILAI RAPOR";
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+  const rawOut = window.XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const finalBytes = await enhanceLedgerXlsxBuffer(rawOut, {
+    sheetName,
+    cellStyleMap
+  });
+
+  const safeKelas = String(kelas || "Kelas").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const safeSem = semTitle;
+  const filename = `REKAP_Nilai_Rapor_${safeKelas}_${safeSem}.xlsx`;
+
+  if (!options.skipDownload) {
+    const blob = new Blob([finalBytes], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+    downloadBlob(blob, filename);
+  }
+
+  return options.returnBuffer ? finalBytes : true;
+}
+
+export function exportReportLedgerPdf(input) {
+  const jsPdfNs = window.jspdf;
+  if (!jsPdfNs || !jsPdfNs.jsPDF) {
+    showToast("Library jsPDF belum termuat.", "error");
+    return false;
+  }
+  const ledger =
+    input && Array.isArray(input.rows) && Array.isArray(input.subjectCols) && input.config
+      ? input
+      : computeReportLedgerData(input || {});
+  const { config, subjectCols, rows, footer } = ledger;
+  const semTitle = normalizeSemesterTitle(config.semester || "1 (Ganjil)");
+  const tahunPelajaran = config.tahun_pelajaran || "2026/2027";
+  const kelas = config.kelas || "";
+
+  const doc = new jsPdfNs.jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const pageW = doc.internal.pageSize.getWidth();
+
+  doc.setFont("times", "bold");
+  doc.setFontSize(12);
+  doc.text("LEGER NILAI RAPOR MURID", pageW / 2, 12, { align: "center" });
+  doc.setFontSize(10);
+  doc.text(`SEMESTER ${semTitle}`, pageW / 2, 17, { align: "center" });
+  doc.text(`TAHUN PELAJARAN ${tahunPelajaran}`, pageW / 2, 22, { align: "center" });
+
+  doc.setFont("times", "normal");
+  doc.setFontSize(9);
+  doc.text(`SEKOLAH : ${config.school_label || "SD NEGERI 40 BANDA ACEH"}`, 14, 29);
+  doc.text(`Kelas : ${config.kelas_label || kelas}`, 14, 34);
+
+  const subCount = Math.max(1, subjectCols.length);
+  const h1 = [
+    { content: "NO", rowSpan: 3, styles: { halign: "center", valign: "middle" } },
+    { content: "NAMA SISWA", rowSpan: 3, styles: { halign: "left", valign: "middle" } },
+    { content: "NISN", rowSpan: 3, styles: { halign: "center", valign: "middle" } },
+    { content: "NIS", rowSpan: 3, styles: { halign: "center", valign: "middle" } },
+    { content: "MATA PELAJARAN", colSpan: subCount + 2, styles: { halign: "center", valign: "middle" } },
+    { content: "Ketidakhadiran", colSpan: 3, rowSpan: 2, styles: { halign: "center", valign: "middle" } },
+    { content: "RANK", rowSpan: 3, styles: { halign: "center", valign: "middle" } }
+  ];
+  const h2 = [
+    ...(subjectCols.length > 0 ? subjectCols : [{ code: "-" }]).map((c) => ({
+      content: c.code,
+      rowSpan: 2,
+      styles: { halign: "center", valign: "middle" }
+    })),
+    { content: "JUMLAH", rowSpan: 2, styles: { halign: "center", valign: "middle" } },
+    { content: "RATA-RATA", rowSpan: 2, styles: { halign: "center", valign: "middle" } }
+  ];
+  const h3 = [
+    { content: "Sakit", styles: { halign: "center", valign: "middle" } },
+    { content: "Izin", styles: { halign: "center", valign: "middle" } },
+    { content: "Alpa", styles: { halign: "center", valign: "middle" } }
+  ];
+
+  const fmtAvg1 = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v).toFixed(1) : "-");
+  const body = rows.map((r) => [
+    String(r.no),
+    r.namaLengkap,
+    r.nisn || "-",
+    r.nis || "-",
+    ...(subjectCols.length > 0
+      ? subjectCols.map((c) => (r.scores[c.code] !== null ? String(r.scores[c.code]) : "-"))
+      : ["-"]),
+    { content: r.jumlah !== null ? String(r.jumlah) : "-", styles: { fontStyle: "bold" } },
+    { content: r.rataRata !== null ? fmtAvg1(r.rataRata) : "-", styles: { fontStyle: "bold" } },
+    String(r.sakit ?? 0),
+    String(r.izin ?? 0),
+    String(r.alpa ?? 0),
+    { content: r.rank !== null ? String(r.rank) : "-", styles: { fontStyle: "bold" } }
+  ]);
+
+  body.push([
+    { content: "RATA-RATA", colSpan: 4, styles: { halign: "center", fontStyle: "bold", fillColor: [219, 238, 244] } },
+    ...(subjectCols.length > 0
+      ? subjectCols.map((c) => ({ content: fmtAvg1(footer.subjects[c.code]), styles: { fontStyle: "bold", fillColor: [219, 238, 244] } }))
+      : [{ content: "-", styles: { fillColor: [219, 238, 244] } }]),
+    { content: fmtAvg1(footer.jumlahAvg), styles: { fontStyle: "bold", fillColor: [219, 238, 244] } },
+    { content: fmtAvg1(footer.rataRataAvg), styles: { fontStyle: "bold", fillColor: [219, 238, 244] } },
+    { content: String(footer.sakitSum), styles: { fontStyle: "bold", fillColor: [219, 238, 244] } },
+    { content: String(footer.izinSum), styles: { fontStyle: "bold", fillColor: [219, 238, 244] } },
+    { content: String(footer.alpaSum), styles: { fontStyle: "bold", fillColor: [219, 238, 244] } },
+    { content: "", styles: { fillColor: [219, 238, 244] } }
+  ]);
+
+  if (typeof doc.autoTable === "function") {
+    doc.autoTable({
+      startY: 38,
+      head: [h1, h2, h3],
+      body,
+      theme: "grid",
+      styles: { font: "times", fontSize: 7.5, cellPadding: 1.4, lineColor: [0, 0, 0], lineWidth: 0.2, textColor: [0, 0, 0], halign: "center" },
+      headStyles: { fillColor: [219, 238, 244], textColor: [0, 0, 0], fontStyle: "bold" },
+      columnStyles: {
+        0: { cellWidth: 8 },
+        1: { halign: "left", cellWidth: 42 }
+      }
+    });
+  }
+
+  let curY = (doc.lastAutoTable?.finalY || 140) + 10;
+  const pageH = doc.internal.pageSize.getHeight();
+  if (curY + 26 > pageH) {
+    doc.addPage();
+    curY = 18;
+  }
+
+  const tglLabel = config.tanggal_cetak_iso
+    ? formatIndonesianFullDate(config.tanggal_cetak_iso)
+    : formatIndonesianFullDate(new Date());
+  const rightX = pageW - 75;
+  doc.setFont("times", "normal");
+  doc.setFontSize(9);
+  doc.text("Mengetahui,", 20, curY);
+  doc.text("Kepala Sekolah", 20, curY + 4);
+  doc.setFont("times", "bold");
+  doc.text(config.nama_kepsek || "______________________", 20, curY + 18);
+  doc.setFont("times", "normal");
+  doc.text(`NIP. ${config.nip_kepsek || "-"}`, 20, curY + 22);
+
+  doc.text(`${config.tempat_cetak || "Banda Aceh"}, ${tglLabel}`, rightX, curY);
+  doc.text(config.jabatan_wali || `Wali ${config.kelas_label || kelas}`, rightX, curY + 4);
+  doc.setFont("times", "bold");
+  doc.text(config.nama_wali || "______________________", rightX, curY + 18);
+  doc.setFont("times", "normal");
+  doc.text(`NIP. ${config.nip_wali || "-"}`, rightX, curY + 22);
+
+  doc.save(`REKAP_Nilai_Rapor_${String(kelas || "Kelas").replace(/[^a-zA-Z0-9]/g, "_")}_${semTitle}.pdf`);
+  return true;
+}
+
+export async function exportReportLedgerDocx(input) {
+  const docxNs = window.docx;
+  if (!docxNs || !docxNs.Document || !docxNs.Packer) {
+    showToast("Library DOCX belum termuat.", "error");
+    return false;
+  }
+  const {
+    Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
+    WidthType, AlignmentType, VerticalMergeType, PageOrientation
+  } = docxNs;
+
+  const ledger =
+    input && Array.isArray(input.rows) && Array.isArray(input.subjectCols) && input.config
+      ? input
+      : computeReportLedgerData(input || {});
+  const { config, subjectCols, rows, footer } = ledger;
+  const semTitle = normalizeSemesterTitle(config.semester || "1 (Ganjil)");
+  const tahunPelajaran = config.tahun_pelajaran || "2026/2027";
+  const kelas = config.kelas || "";
+  const subCount = Math.max(1, subjectCols.length);
+
+  const makeCell = (text, opts = {}) =>
+    new TableCell({
+      columnSpan: opts.colSpan,
+      verticalMerge: opts.vMerge,
+      shading: opts.fill ? { fill: opts.fill } : undefined,
+      children: [
+        new Paragraph({
+          alignment: opts.left ? AlignmentType.LEFT : AlignmentType.CENTER,
+          children: [new TextRun({ text: String(text ?? ""), bold: Boolean(opts.bold), size: 15, font: "Times New Roman" })]
+        })
+      ]
+    });
+
+  const h1 = new TableRow({
+    tableHeader: true,
+    children: [
+      makeCell("NO", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" }),
+      makeCell("NAMA SISWA", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" }),
+      makeCell("NISN", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" }),
+      makeCell("NIS", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" }),
+      makeCell("MATA PELAJARAN", { bold: true, colSpan: subCount + 2, fill: "DBEEF4" }),
+      makeCell("Ketidakhadiran", { bold: true, colSpan: 3, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" }),
+      makeCell("RANK", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" })
+    ]
+  });
+
+  const h2 = new TableRow({
+    tableHeader: true,
+    children: [
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      ...(subjectCols.length > 0 ? subjectCols : [{ code: "-" }]).map((c) => makeCell(c.code, { bold: true, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" })),
+      makeCell("JUMLAH", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" }),
+      makeCell("RATA-RATA", { bold: true, vMerge: VerticalMergeType.RESTART, fill: "DBEEF4" }),
+      makeCell("", { colSpan: 3, vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" })
+    ]
+  });
+
+  const h3 = new TableRow({
+    tableHeader: true,
+    children: [
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      ...(subjectCols.length > 0 ? subjectCols : [{ code: "-" }]).map(() => makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" })),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" }),
+      makeCell("Sakit", { bold: true, fill: "DBEEF4" }),
+      makeCell("Izin", { bold: true, fill: "DBEEF4" }),
+      makeCell("Alpa", { bold: true, fill: "DBEEF4" }),
+      makeCell("", { vMerge: VerticalMergeType.CONTINUE, fill: "DBEEF4" })
+    ]
+  });
+
+  const fmtAvg1 = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v).toFixed(1) : "-");
+  const dataRows = rows.map(
+    (r) =>
+      new TableRow({
+        children: [
+          makeCell(String(r.no)),
+          makeCell(r.namaLengkap, { left: true }),
+          makeCell(r.nisn || "-"),
+          makeCell(r.nis || "-"),
+          ...(subjectCols.length > 0
+            ? subjectCols.map((c) => makeCell(r.scores[c.code] !== null ? String(r.scores[c.code]) : "-"))
+            : [makeCell("-")]),
+          makeCell(r.jumlah !== null ? String(r.jumlah) : "-", { bold: true }),
+          makeCell(r.rataRata !== null ? fmtAvg1(r.rataRata) : "-", { bold: true }),
+          makeCell(String(r.sakit ?? 0)),
+          makeCell(String(r.izin ?? 0)),
+          makeCell(String(r.alpa ?? 0)),
+          makeCell(r.rank !== null ? String(r.rank) : "-", { bold: true })
+        ]
+      })
+  );
+
+  const fRow = new TableRow({
+    children: [
+      makeCell("RATA-RATA", { bold: true, colSpan: 4, fill: "DBEEF4" }),
+      ...(subjectCols.length > 0
+        ? subjectCols.map((c) => makeCell(fmtAvg1(footer.subjects[c.code]), { bold: true, fill: "DBEEF4" }))
+        : [makeCell("-", { fill: "DBEEF4" })]),
+      makeCell(fmtAvg1(footer.jumlahAvg), { bold: true, fill: "DBEEF4" }),
+      makeCell(fmtAvg1(footer.rataRataAvg), { bold: true, fill: "DBEEF4" }),
+      makeCell(String(footer.sakitSum), { bold: true, fill: "DBEEF4" }),
+      makeCell(String(footer.izinSum), { bold: true, fill: "DBEEF4" }),
+      makeCell(String(footer.alpaSum), { bold: true, fill: "DBEEF4" }),
+      makeCell("", { fill: "DBEEF4" })
+    ]
+  });
+
+  const tglLabel = config.tanggal_cetak_iso
+    ? formatIndonesianFullDate(config.tanggal_cetak_iso)
+    : formatIndonesianFullDate(new Date());
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: { page: { size: { orientation: PageOrientation ? PageOrientation.LANDSCAPE : "landscape" } } },
+        children: [
+          new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: "LEGER NILAI RAPOR MURID", bold: true, size: 24, font: "Times New Roman" })] }),
+          new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `SEMESTER ${semTitle}`, bold: true, size: 20, font: "Times New Roman" })] }),
+          new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: `TAHUN PELAJARAN ${tahunPelajaran}`, bold: true, size: 20, font: "Times New Roman" })] }),
+          new Paragraph({ children: [new TextRun({ text: `SEKOLAH : ${config.school_label || "SD NEGERI 40 BANDA ACEH"}   |   Kelas : ${config.kelas_label || kelas}`, size: 18, font: "Times New Roman" })] }),
+          new Paragraph({ text: "" }),
+          new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [h1, h2, h3, ...dataRows, fRow] }),
+          new Paragraph({ text: "" }),
+          new Paragraph({ children: [new TextRun({ text: `${config.tempat_cetak || "Banda Aceh"}, ${tglLabel} | ${config.jabatan_wali || `Wali ${config.kelas_label || kelas}`}: ${config.nama_wali || "-"} (NIP. ${config.nip_wali || "-"})`, size: 17, font: "Times New Roman" })] }),
+          new Paragraph({ children: [new TextRun({ text: `Kepala Sekolah: ${config.nama_kepsek || "-"} (NIP. ${config.nip_kepsek || "-"})`, size: 17, font: "Times New Roman" })] })
+        ]
+      }
+    ]
+  });
+
+  const blob = await Packer.toBlob(doc);
+  downloadBlob(blob, `REKAP_Nilai_Rapor_${String(kelas || "Kelas").replace(/[^a-zA-Z0-9]/g, "_")}_${semTitle}.docx`);
   return true;
 }

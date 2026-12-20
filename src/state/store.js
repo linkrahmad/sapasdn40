@@ -81,7 +81,9 @@ export const state = {
     teacher_administrations: [],
     student_manual_scores: [],
     report_card_configs: [],
-    report_card_entries: []
+    report_card_entries: [],
+    report_card_ledger_configs: [],
+    report_card_ledger_overrides: []
   },
 
   filters: {
@@ -108,6 +110,9 @@ export const state = {
     asmSort: "newest",
 
     monClass: "ALL",
+    monSemester: "ALL",
+    monMapel: "ALL",
+    monJenis: "ALL",
     monJudul: "ALL",
     monOnlineStatus: "ALL",
     monControlAction: "ALL",
@@ -130,6 +135,9 @@ export const state = {
     reportSemester: "1 (Ganjil)",
     reportClass: "",
     reportMapel: "",
+    ledgerTahun: "2026/2027",
+    ledgerSemester: "1 (Ganjil)",
+    ledgerClass: "",
     kktpClass: "",
     kktpMapel: "",
 

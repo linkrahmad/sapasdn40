@@ -8,18 +8,22 @@ import {
   exportSasRekapDocx,
   exportStudentReportPdf,
   exportStudentReportDocx,
+  exportReportLedgerPdf,
+  exportReportLedgerDocx,
   exportAttendanceExcel,
   exportQuestionsExcel,
   exportRekapExcel,
   exportTeacherAdminExcel,
   exportSasRekapExcel,
   exportStudentReportExcel,
+  exportReportLedgerExcel,
   exportStudentListExcel,
   exportCardsExcel,
   exportStyledTableExcel
 } from "../services/exportService.js";
 import { computeSasRekapData } from "../utils/sasRekap.js";
 import { computeStudentReportData, normalizeSemesterTitle } from "../utils/reportCard.js";
+import { computeReportLedgerData } from "../utils/reportLedger.js";
 import { parseStructuredOptions, evaluateQuestionScore } from "../utils/scoring.js";
 import { getAllowedClasses, isStudentActive } from "../utils/permissions.js";
 
@@ -376,6 +380,100 @@ export function buildDocumentPreviewSheetHtml() {
             .join("")}
         </div>
         ${buildOfficialSignatureHtml()}
+      </div>
+    `;
+  }
+
+  if (pm.type === "report_ledger") {
+    const ledger = computeReportLedgerData(params);
+    const { config, subjectCols, rows, footer } = ledger;
+    const semTitle = normalizeSemesterTitle(config.semester || "1 (Ganjil)");
+    const tahunPelajaran = config.tahun_pelajaran || "2026/2027";
+    const kelas = config.kelas || "";
+    const fmtAvg1 = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v).toFixed(1) : "-");
+    const sheetCls = sizeCls.includes("landscape") ? sizeCls : sizeCls.replace("portrait", "landscape");
+    const tglLabel = config.tanggal_cetak_iso
+      ? formatIndonesianFullDate(config.tanggal_cetak_iso)
+      : formatIndonesianFullDate(new Date());
+
+    return `
+      <div class="doc-paper-sheet ${sheetCls}">
+        <div style="text-align:center; font-weight:bold; font-size:12pt;">LEGER NILAI RAPOR MURID</div>
+        <div style="text-align:center; font-weight:bold; font-size:10.5pt;">SEMESTER ${escapeHtml(semTitle)}</div>
+        <div style="text-align:center; font-weight:bold; font-size:10.5pt; margin-bottom:10px;">TAHUN PELAJARAN ${escapeHtml(tahunPelajaran)}</div>
+        <div style="font-size:9.5pt; margin-bottom:8px; line-height:1.5;">
+          <div><strong>SEKOLAH</strong> : ${escapeHtml(config.school_label || "SD NEGERI 40 BANDA ACEH")}</div>
+          <div><strong>Kelas</strong> : ${escapeHtml(config.kelas_label || kelas)}</div>
+        </div>
+        <table style="width:100%; border-collapse:collapse; font-size:8pt;">
+          <thead>
+            <tr style="background:#DBEEF4;">
+              <th rowspan="3" style="border:1px solid #0f172a; padding:4px; text-align:center;">NO</th>
+              <th rowspan="3" style="border:1px solid #0f172a; padding:4px; text-align:left;">NAMA SISWA</th>
+              <th rowspan="3" style="border:1px solid #0f172a; padding:4px; text-align:center;">NISN</th>
+              <th rowspan="3" style="border:1px solid #0f172a; padding:4px; text-align:center;">NIS</th>
+              <th colspan="${subjectCols.length + 2}" style="border:1px solid #0f172a; padding:4px; text-align:center;">MATA PELAJARAN</th>
+              <th colspan="3" rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">Ketidakhadiran</th>
+              <th rowspan="3" style="border:1px solid #0f172a; padding:4px; text-align:center;">RANK</th>
+            </tr>
+            <tr style="background:#DBEEF4;">
+              ${subjectCols.map((c) => `<th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(c.code)}</th>`).join("")}
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">JUMLAH</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">RATA-RATA</th>
+            </tr>
+            <tr style="background:#DBEEF4;">
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center;">Sakit</th>
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center;">Izin</th>
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center;">Alpa</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${r.no}</td>
+                <td style="border:1px solid #0f172a; padding:4px; white-space:nowrap;">${escapeHtml(r.namaLengkap)}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(r.nisn || "-")}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(r.nis || "-")}</td>
+                ${subjectCols.map((c) => `<td style="border:1px solid #0f172a; padding:4px; text-align:center;">${r.scores[c.code] !== null ? escapeHtml(String(r.scores[c.code])) : "-"}</td>`).join("")}
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold;">${r.jumlah !== null ? escapeHtml(String(r.jumlah)) : "-"}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold;">${r.rataRata !== null ? escapeHtml(fmtAvg1(r.rataRata)) : "-"}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${r.sakit ?? 0}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${r.izin ?? 0}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${r.alpa ?? 0}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold;">${r.rank !== null ? r.rank : "-"}</td>
+              </tr>`
+              )
+              .join("")}
+            <tr style="background:#DBEEF4; font-weight:bold;">
+              <td colspan="4" style="border:1px solid #0f172a; padding:4px; text-align:center;">RATA-RATA</td>
+              ${subjectCols.map((c) => `<td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(fmtAvg1(footer.subjects[c.code]))}</td>`).join("")}
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(fmtAvg1(footer.jumlahAvg))}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(fmtAvg1(footer.rataRataAvg))}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${footer.sakitSum}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${footer.izinSum}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${footer.alpaSum}</td>
+              <td style="border:1px solid #0f172a; padding:4px;"></td>
+            </tr>
+          </tbody>
+        </table>
+        <div style="display:flex; justify-content:space-between; margin-top:20px; font-size:9pt;">
+          <div>
+            <div>Mengetahui,</div>
+            <div>Kepala Sekolah</div>
+            <div style="height:48px;"></div>
+            <div style="font-weight:bold; text-decoration:underline;">${escapeHtml(config.nama_kepsek || "______________________")}</div>
+            <div>NIP. ${escapeHtml(config.nip_kepsek || "-")}</div>
+          </div>
+          <div style="text-align:right;">
+            <div>${escapeHtml(config.tempat_cetak || "Banda Aceh")}, ${escapeHtml(tglLabel)}</div>
+            <div>${escapeHtml(config.jabatan_wali || `Wali ${config.kelas_label || kelas}`)}</div>
+            <div style="height:48px;"></div>
+            <div style="font-weight:bold; text-decoration:underline;">${escapeHtml(config.nama_wali || "______________________")}</div>
+            <div>NIP. ${escapeHtml(config.nip_wali || "-")}</div>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -839,6 +937,10 @@ export function bindDocumentPreviewEvents() {
       exportStudentReportExcel(computeStudentReportData(p));
       return;
     }
+    if (t === "report_ledger") {
+      exportReportLedgerExcel(computeReportLedgerData(p));
+      return;
+    }
     if (t === "teacher_admin") {
       exportTeacherAdminExcel(p.rows || []);
       return;
@@ -890,6 +992,9 @@ export function bindDocumentPreviewEvents() {
     if (state.previewModal.type === "student_report") {
       if (exportStudentReportPdf(computeStudentReportData(state.previewModal.params || {}))) return;
     }
+    if (state.previewModal.type === "report_ledger") {
+      if (exportReportLedgerPdf(computeReportLedgerData(state.previewModal.params || {}))) return;
+    }
     if (state.previewModal.type === "sas_rekap") {
       const sasData = computeSasRekapData(state.previewModal.params || {});
       if (exportSasRekapPdf(sasData)) return;
@@ -916,6 +1021,9 @@ export function bindDocumentPreviewEvents() {
   document.getElementById("btn-preview-export-word")?.addEventListener("click", async () => {
     if (state.previewModal.type === "student_report" && window.docx) {
       if (await exportStudentReportDocx(computeStudentReportData(state.previewModal.params || {}))) return;
+    }
+    if (state.previewModal.type === "report_ledger" && window.docx) {
+      if (await exportReportLedgerDocx(computeReportLedgerData(state.previewModal.params || {}))) return;
     }
     if (state.previewModal.type === "sas_rekap" && window.docx) {
       const sasData = computeSasRekapData(state.previewModal.params || {});

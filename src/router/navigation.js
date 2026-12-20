@@ -23,6 +23,7 @@ export const MENU_ROUTE_PATHS = {
   rekap_other: "/rekapnilai/rekapkhusus/",
   rekap_sas: "/rekapnilai/laporansumatifakhir/",
   rekap_report: "/rekapnilai/laporanhasilbelajar/",
+  rekap_ledger: "/rekapnilai/rekapnilairapor/",
   kktp_settings: "/pengaturan/kktp/",
   print_identity: "/pengaturan/identitascetak/",
   school_settings: "/pengaturan/identitassekolah/",
@@ -247,7 +248,8 @@ export function getNavItemsForProfile(profile) {
         { id: "rekap_sas_pkg", label: "Sumatif Akhir Semester" },
         { id: "rekap_other", label: "Rekap Khusus / Remedial" },
         { id: "rekap_sas", label: "Laporan Sumatif Akhir" },
-        { id: "rekap_report", label: "Laporan Hasil Belajar Murid" }
+        { id: "rekap_report", label: "Laporan Hasil Belajar Murid" },
+        { id: "rekap_ledger", label: "Rekap Nilai Rapor" }
       ]
     },
 
