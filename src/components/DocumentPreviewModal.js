@@ -19,7 +19,7 @@ import {
   exportStyledTableExcel
 } from "../services/exportService.js";
 import { computeSasRekapData } from "../utils/sasRekap.js";
-import { computeStudentReportData } from "../utils/reportCard.js";
+import { computeStudentReportData, normalizeSemesterTitle } from "../utils/reportCard.js";
 import { parseStructuredOptions, evaluateQuestionScore } from "../utils/scoring.js";
 import { getAllowedClasses, isStudentActive } from "../utils/permissions.js";
 
@@ -382,36 +382,59 @@ export function buildDocumentPreviewSheetHtml() {
 
   if (pm.type === "student_report") {
     const report = computeStudentReportData(params);
-    const { tahunPelajaran, semester, kelas, mapel, slmAsms, rows, columnAverages } = report;
-    const slmCount = Math.max(1, slmAsms.length);
-    const semTitle = semester === "ALL" ? "SEMUA SEMESTER" : semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
+    const { config, bounds, totalWeight, slmColumns, rows, columnAverages } = report;
+    const tahunPelajaran = config.tahun_pelajaran || "2026/2027";
+    const semester = config.semester || "1 (Ganjil)";
+    const kelas = config.kelas || "";
+    const mapel = config.mata_pelajaran || "";
+    const sig = getResolvedPrintSignatureContext(
+      "student_report",
+      { tahunPelajaran, semester, kelas, mataPelajaran: mapel },
+      kelas
+    );
+    const faseLabel = sig.faseLabel || (/[456]/.test(kelas) ? "Fase C" : /[23]/.test(kelas) ? "Fase B" : "Fase A");
+    const slmCount = Math.max(1, slmColumns.length);
+    const semTitle = normalizeSemesterTitle(semester);
+    const fmtAvg = (v) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "-");
+    const fmtCell = (v) => (v !== null && v !== undefined && v !== "" ? escapeHtml(String(v)) : "-");
+    const sheetCls = sizeCls.includes("landscape") ? sizeCls : sizeCls.replace("portrait", "landscape");
+
     return `
-      <div class="doc-paper-sheet ${sizeCls}">
+      <div class="doc-paper-sheet ${sheetCls}">
         <div style="text-align:center; font-weight:bold; font-size:12pt;">LAPORAN HASIL BELAJAR MURID</div>
-        <div style="text-align:center; font-weight:bold; font-size:10.5pt;">${semTitle}</div>
-        <div style="text-align:center; font-weight:bold; font-size:10.5pt; margin-bottom:10px;">TAHUN PELAJARAN ${escapeHtml(tahunPelajaran)}</div>
-        <div style="font-size:9.5pt; margin-bottom:10px; line-height:1.5;">
-          <div><strong>NAMA SEKOLAH</strong> : ${escapeHtml(state.settings.school.schoolName)}</div>
-          <div><strong>MATA PELAJARAN</strong> : ${escapeHtml(mapel)}</div>
-          <div><strong>KELAS</strong> : ${escapeHtml(kelas)}</div>
+        <div style="text-align:center; font-weight:bold; font-size:10.5pt; margin-bottom:10px;">TAHUN PELAJARAN ${escapeHtml(tahunPelajaran)} — SEMESTER ${escapeHtml(semTitle)}</div>
+        <div style="display:flex; justify-content:space-between; gap:12px; font-size:9pt; margin-bottom:10px;">
+          <div><strong>NAMA SEKOLAH</strong> : ${escapeHtml((state.settings.school?.schoolName || "SD NEGERI 40 BANDA ACEH").toUpperCase())}</div>
+          <div><strong>MATA PELAJARAN</strong> : ${escapeHtml((mapel || "-").toUpperCase())}</div>
+          <div><strong>FASE / KELAS</strong> : ${escapeHtml(faseLabel)} / ${escapeHtml(kelas || "-")}</div>
         </div>
         <table style="width:100%; border-collapse:collapse; font-size:8pt;">
           <thead>
             <tr>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">NO</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:left;">NAMA MURID</th>
-              <th colspan="${slmCount}" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#FCD5B4;">SUMATIF LINGKUP MATERI</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#FCD5B4;">RATA-RATA SUMATIF LINGKUP MATERI</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">SUMATIF TENGAH SEMESTER</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#D8E4BC;">SUMATIF AKHIR SEMESTER</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">NILAI RAPOR</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#D9EDF7;">NILAI GURU</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">NILAI AKHIR</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">TAHAPAN CAPAIAN PEMBELAJARAN</th>
-              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">RANK</th>
+              <th colspan="${2 + slmCount}" style="border:1px solid #0f172a; padding:3px 6px; text-align:right; background:#f1f5f9;">BOBOT PENILAIAN (%)</th>
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#FCD5B5;">${escapeHtml(String(config.bobot_slm))}%</th>
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#EBF1DE;">${escapeHtml(String(config.bobot_sts))}%</th>
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#C6D9F1;">${escapeHtml(String(config.bobot_sas))}%</th>
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#F2DCDB;">${escapeHtml(String(config.bobot_kehadiran))}%</th>
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#E6E0EC;">${escapeHtml(String(config.bobot_sikap))}%</th>
+              <th style="border:1px solid #0f172a; padding:3px; text-align:center; background:#f1f5f9;">${escapeHtml(String(totalWeight))}%</th>
+              <th colspan="2" style="border:1px solid #0f172a; padding:3px; text-align:center; background:#FEF3C7;">KKTP: ${bounds.kktp}</th>
             </tr>
             <tr>
-              ${(slmAsms.length > 0 ? slmAsms : [{}]).map((_, i) => `<th style="border:1px solid #0f172a; padding:4px; text-align:center;">SUMATIF ${i + 1}</th>`).join("")}
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">NO</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:left;">NAMA</th>
+              <th colspan="${slmCount}" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#f1f5f9;">SUMATIF LINGKUP MATERI</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#FCD5B5;">RATA-RATA<br>SLM</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#EBF1DE;">STS</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#C6D9F1;">SAS</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#F2DCDB;">KEHADIRAN</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#E6E0EC;">SIKAP</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#f1f5f9;">NILAI<br>RAPOR</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#f1f5f9;">TAHAPAN CAPAIAN<br>PEMBELAJARAN</th>
+              <th rowspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center; background:#f1f5f9;">RANK</th>
+            </tr>
+            <tr>
+              ${(slmColumns.length > 0 ? slmColumns : [{ shortLabel: "SUMATIF 1", title: "" }]).map((col) => `<th style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(col.shortLabel)}</th>`).join("")}
             </tr>
           </thead>
           <tbody>
@@ -419,33 +442,36 @@ export function buildDocumentPreviewSheetHtml() {
               .map(
                 (r) => `
               <tr>
-                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${r.no}.</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${r.no}</td>
                 <td style="border:1px solid #0f172a; padding:4px; white-space:nowrap;">${escapeHtml(r.namaLengkap)}</td>
-                ${(slmAsms.length > 0 ? r.slmScores : [null]).map((v) => `<td style="border:1px solid #0f172a; padding:4px; text-align:center;">${v !== null ? escapeHtml(formatScoreNumber(v)) : "-"}</td>`).join("")}
-                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold;">${escapeHtml(r.rataSlmDisplay)}</td>
-                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(r.stsDisplay)}</td>
-                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(r.sasDisplay)}</td>
-                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold;">${escapeHtml(r.raporDisplay)}</td>
-                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(r.guruDisplay)}</td>
-                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold;">${escapeHtml(r.akhirDisplay)}</td>
-                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(r.capaian)}</td>
+                ${(slmColumns.length > 0 ? slmColumns : [null]).map((col) => `<td style="border:1px solid #0f172a; padding:4px; text-align:center;">${col ? fmtCell(r.slmScores[col.id]) : "-"}</td>`).join("")}
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold; background:#FCD5B5;">${fmtCell(r.avgSlm)}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#EBF1DE;">${fmtCell(r.sts)}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#C6D9F1;">${fmtCell(r.sas)}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#F2DCDB;">${fmtCell(r.kehadiran)}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#E6E0EC;">${fmtCell(r.sikap)}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold;">${fmtCell(r.nilaiRapor)}</td>
+                <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(r.capaian?.label || "-")}</td>
                 <td style="border:1px solid #0f172a; padding:4px; text-align:center; font-weight:bold;">${r.rank !== null ? r.rank : "-"}</td>
               </tr>`
               )
               .join("")}
-            <tr style="background:#f1f5f9; font-weight:bold;">
-              <td colspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">Rata-rata</td>
-              ${(slmAsms.length > 0 ? columnAverages.slm : [null]).map((v) => `<td style="border:1px solid #0f172a; padding:4px; text-align:center;">${v !== null ? escapeHtml(formatScoreNumber(v)) : "-"}</td>`).join("")}
-              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${columnAverages.rataSlm !== null ? escapeHtml(formatScoreNumber(columnAverages.rataSlm)) : "-"}</td>
-              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${columnAverages.nilaiSts !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiSts)) : "-"}</td>
-              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${columnAverages.nilaiSas !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiSas)) : "-"}</td>
-              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${columnAverages.nilaiRapor !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiRapor)) : "-"}</td>
-              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${columnAverages.nilaiGuru !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiGuru)) : "-"}</td>
-              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${columnAverages.nilaiAkhir !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiAkhir)) : "-"}</td>
+            <tr style="background:#e2e8f0; font-weight:bold;">
+              <td colspan="2" style="border:1px solid #0f172a; padding:4px; text-align:center;">RATA-RATA</td>
+              ${(slmColumns.length > 0 ? slmColumns : [null]).map((col) => `<td style="border:1px solid #0f172a; padding:4px; text-align:center;">${col ? escapeHtml(fmtAvg(columnAverages.slm[col.id])) : "-"}</td>`).join("")}
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#FCD5B5;">${escapeHtml(fmtAvg(columnAverages.avgSlm))}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#EBF1DE;">${escapeHtml(fmtAvg(columnAverages.sts))}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#C6D9F1;">${escapeHtml(fmtAvg(columnAverages.sas))}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#F2DCDB;">${escapeHtml(fmtAvg(columnAverages.kehadiran))}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center; background:#E6E0EC;">${escapeHtml(fmtAvg(columnAverages.sikap))}</td>
+              <td style="border:1px solid #0f172a; padding:4px; text-align:center;">${escapeHtml(fmtAvg(columnAverages.nilaiRapor))}</td>
               <td colspan="2" style="border:1px solid #0f172a; padding:4px;"></td>
             </tr>
           </tbody>
         </table>
+        <div style="margin-top:8px; font-size:8.5pt; font-weight:bold;">
+          KETERANGAN : KKTP = ${bounds.kktp} &nbsp;|&nbsp; Butuh Intervensi: &lt; ${bounds.kktp} &nbsp;|&nbsp; Berkembang: ${bounds.berkMin}–${bounds.berkMax} &nbsp;|&nbsp; Layak: ${bounds.layakMin}–${bounds.layakMax} &nbsp;|&nbsp; Mahir: &ge; ${bounds.mahirMin}
+        </div>
         ${buildOfficialSignatureHtml(kelas)}
       </div>
     `;

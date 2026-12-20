@@ -265,6 +265,39 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
           if (rawMs) state.data.student_manual_scores = JSON.parse(rawMs) || [];
         } catch (_) {}
       }
+
+      // Muat report_card_configs & report_card_entries secara graceful
+      try {
+        const rcCfgRes = await supabaseClient.from("report_card_configs").select("*");
+        if (!rcCfgRes.error && Array.isArray(rcCfgRes.data)) {
+          state.data.report_card_configs = rcCfgRes.data;
+          localStorage.setItem(storageKey("report_card_configs_v1"), JSON.stringify(rcCfgRes.data));
+        } else {
+          const rawCfg = localStorage.getItem(storageKey("report_card_configs_v1"));
+          if (rawCfg) state.data.report_card_configs = JSON.parse(rawCfg) || [];
+        }
+      } catch (_) {
+        try {
+          const rawCfg = localStorage.getItem(storageKey("report_card_configs_v1"));
+          if (rawCfg) state.data.report_card_configs = JSON.parse(rawCfg) || [];
+        } catch (_) {}
+      }
+
+      try {
+        const rcEntRes = await supabaseClient.from("report_card_entries").select("*");
+        if (!rcEntRes.error && Array.isArray(rcEntRes.data)) {
+          state.data.report_card_entries = rcEntRes.data;
+          localStorage.setItem(storageKey("report_card_entries_v1"), JSON.stringify(rcEntRes.data));
+        } else {
+          const rawEnt = localStorage.getItem(storageKey("report_card_entries_v1"));
+          if (rawEnt) state.data.report_card_entries = JSON.parse(rawEnt) || [];
+        }
+      } catch (_) {
+        try {
+          const rawEnt = localStorage.getItem(storageKey("report_card_entries_v1"));
+          if (rawEnt) state.data.report_card_entries = JSON.parse(rawEnt) || [];
+        } catch (_) {}
+      }
     }
 
     // Muat school_settings

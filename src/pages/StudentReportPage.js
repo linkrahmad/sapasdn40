@@ -1,330 +1,991 @@
-import { storageKey } from "../lib/config.js";
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, formatScoreNumber, showToast } from "../utils/formatters.js";
-import { isAdminUser, getAllowedClasses, getAllowedSubjects, getSubjectShortLabel } from "../utils/permissions.js";
-import { computeStudentReportData, saveStudentManualScore } from "../utils/reportCard.js";
-import { exportStudentReportExcel, exportStudentReportPdf, exportStudentReportDocx } from "../services/exportService.js";
+import { navigateTo as routerNavigateTo } from "../router/navigation.js";
+import { escapeHtml, showToast } from "../utils/formatters.js";
+import { getAllowedClasses, getAllowedSubjects } from "../utils/permissions.js";
+import { getResolvedPrintSignatureContext } from "../services/printIdentityService.js";
+import { fetchAllData } from "../services/dataService.js";
+import {
+  exportStudentReportExcel,
+  exportStudentReportPdf,
+  exportStudentReportDocx
+} from "../services/exportService.js";
+import {
+  computeStudentReportData,
+  getReportConfig,
+  saveReportCardConfig,
+  saveReportCardEntriesBatch,
+  bulkFillEmptySikapEntries,
+  normalizeSemesterKey,
+  normalizeSemesterTitle,
+  buildReportScopeKey,
+  computeCapaianBounds,
+  clampScore
+} from "../utils/reportCard.js";
 
-function getReportContext() {
-  const allowedClasses = getAllowedClasses();
-  const allowedSubjects = getAllowedSubjects().filter((s) => s !== "LAINNYA (ISI MANUAL)");
+function formatAvg2(val) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return "-";
+  return Number(val).toFixed(2);
+}
 
-  if (!state.filters.reportClass || !allowedClasses.includes(state.filters.reportClass)) {
-    state.filters.reportClass = allowedClasses[0] || "";
-  }
-  if (!state.filters.reportMapel || !allowedSubjects.includes(state.filters.reportMapel)) {
-    state.filters.reportMapel = allowedSubjects[0] || "";
-  }
+function formatScoreCell(val) {
+  if (val === null || val === undefined || val === "" || !Number.isFinite(Number(val))) return "-";
+  const num = Number(val);
+  return Number.isInteger(num) ? String(num) : num.toFixed(1).replace(/\.0$/, "");
+}
 
-  return {
-    tahunPelajaran: state.filters.reportTahun || "2026/2027",
-    semester: state.filters.reportSemester || "1 (Ganjil)",
-    kelas: state.filters.reportClass,
-    mapel: state.filters.reportMapel
+function getAvailableAcademicYears() {
+  const years = new Set(["2026/2027", "2025/2026", "2024/2025"]);
+  (state.data.assessments || []).forEach((a) => {
+    if (a?.tahun_pelajaran) years.add(String(a.tahun_pelajaran).trim());
+  });
+  (state.data.report_card_configs || []).forEach((c) => {
+    if (c?.tahun_pelajaran) years.add(String(c.tahun_pelajaran).trim());
+  });
+  return Array.from(years).sort((a, b) => b.localeCompare(a));
+}
+
+function getCapaianBadgeHtml(capaian) {
+  const label = escapeHtml(capaian?.label || "-");
+  const tone = capaian?.tone || "slate";
+  const clsMap = {
+    rose: "bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-800",
+    amber: "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-800",
+    sky: "bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-200 dark:border-sky-800",
+    emerald: "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800",
+    slate: "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700"
   };
+  return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${clsMap[tone] || clsMap.slate}">${label}</span>`;
+}
+
+function getAttendanceSourceBadgeHtml(info) {
+  const src = info?.source || "Belum ada data";
+  let cls = "bg-slate-100 text-slate-500 border-slate-200";
+  if (src === "Override Manual") cls = "bg-purple-100 text-purple-800 border-purple-200";
+  else if (src === "Mapel") cls = "bg-indigo-100 text-indigo-800 border-indigo-200";
+  else if (src === "Harian Kelas") cls = "bg-emerald-100 text-emerald-800 border-emerald-200";
+
+  const statsTitle = info?.stats
+    ? `Total: ${info.stats.total} | H:${info.stats.hadir} S:${info.stats.sakit} I:${info.stats.izin} A:${info.stats.alpa}`
+    : "";
+
+  return `<span title="${escapeHtml(statsTitle)}" class="inline-block px-1.5 py-0.5 rounded text-[9px] font-semibold border ${cls}">${escapeHtml(src)}</span>`;
+}
+
+function getReportUiState() {
+  if (!state.modals) state.modals = {};
+  if (!state.modals.reportCardUi) {
+    state.modals.reportCardUi = {
+      draftConfig: null,
+      draftEntries: {},
+      dirty: false,
+      saving: false,
+      lastSavedAt: null,
+      previewIncomplete: false,
+      kktpPanelOpen: false,
+      bulkSikapOpen: false,
+      bulkSikapValue: "85"
+    };
+  }
+  return state.modals.reportCardUi;
+}
+
+function resolveCurrentScope() {
+  const allowedClasses = getAllowedClasses();
+  const years = getAvailableAcademicYears();
+
+  let tahun = state.filters.reportTahun || years[0] || "2026/2027";
+  if (!years.includes(tahun)) years.unshift(tahun);
+
+  let semester = normalizeSemesterKey(state.filters.reportSemester || "1 (Ganjil)");
+  state.filters.reportTahun = tahun;
+  state.filters.reportSemester = semester;
+
+  let kelas = state.filters.reportClass || "";
+  if (!kelas || !allowedClasses.includes(kelas)) {
+    kelas = allowedClasses[0] || "";
+    state.filters.reportClass = kelas;
+  }
+
+  const allowedSubjects = getAllowedSubjects().filter((s) => s !== "LAINNYA (ISI MANUAL)");
+  let mapel = state.filters.reportMapel || "";
+  if (!mapel || !allowedSubjects.includes(mapel)) {
+    mapel = allowedSubjects[0] || "";
+    state.filters.reportMapel = mapel;
+  }
+
+  const scopeKey = buildReportScopeKey({
+    tahunPelajaran: tahun,
+    semester,
+    kelas,
+    mataPelajaran: mapel
+  });
+
+  const ui = getReportUiState();
+  if (!ui.draftConfig || ui.scopeKey !== scopeKey) {
+    ui.scopeKey = scopeKey;
+    ui.draftConfig = { ...getReportConfig({ tahunPelajaran: tahun, semester, kelas, mataPelajaran: mapel }) };
+    ui.draftEntries = {};
+    ui.dirty = false;
+  }
+
+  return { tahun, semester, kelas, mapel, scopeKey, allowedClasses, allowedSubjects, years };
 }
 
 export function renderStudentReportPage() {
-  const allowedClasses = getAllowedClasses();
-  const allowedSubjects = getAllowedSubjects().filter((s) => s !== "LAINNYA (ISI MANUAL)");
-  const ctx = getReportContext();
+  const {
+    tahun,
+    semester,
+    kelas,
+    mapel,
+    allowedClasses,
+    allowedSubjects,
+    years
+  } = resolveCurrentScope();
 
-  const yearsSet = new Set(["2025/2026", "2026/2027", "2027/2028"]);
-  (state.data.assessments || []).forEach((a) => {
-    if (a.tahun_pelajaran) yearsSet.add(String(a.tahun_pelajaran).trim());
+  const ui = getReportUiState();
+  const school = state.settings.school || {};
+  const sig = getResolvedPrintSignatureContext(
+    "student_report",
+    { tahunPelajaran: tahun, semester, kelas, mataPelajaran: mapel },
+    kelas
+  );
+
+  const report = computeStudentReportData({
+    kelas,
+    mataPelajaran: mapel,
+    semester,
+    tahunPelajaran: tahun,
+    configOverride: ui.draftConfig,
+    draftEntries: ui.draftEntries,
+    previewIncomplete: Boolean(ui.previewIncomplete)
   });
-  const years = Array.from(yearsSet).sort();
 
-  const report = computeStudentReportData(ctx);
-  const { slmAsms, rows, columnAverages, kktpConfig } = report;
-  const slmCount = Math.max(1, slmAsms.length);
-  const schoolName = state.settings.school?.schoolName || "SD NEGERI 40 BANDA ACEH";
-  const semTitle = ctx.semester === "ALL" ? "SEMUA SEMESTER" : ctx.semester.toLowerCase().includes("genap") ? "SEMESTER GENAP" : "SEMESTER GANJIL";
-  const admin = isAdminUser(state.session?.profile);
-  const weights = state.settings.reportWeights || { rapor: 50, guru: 50 };
+  const cfg = report.config;
+  const bounds = report.bounds;
+  const slmCount = report.slmColumns.length;
+  const displaySlmColCount = Math.max(1, slmCount);
+
+  const isWeight100 = report.totalWeight === 100;
+  const weightStatusClass = isWeight100
+    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+    : cfg.normalize_weights && report.totalWeight > 0
+      ? "bg-amber-50 text-amber-800 border-amber-200"
+      : "bg-rose-50 text-rose-700 border-rose-200";
+  const weightStatusLabel = isWeight100
+    ? `Total Bobot: 100% (Pas)`
+    : cfg.normalize_weights && report.totalWeight > 0
+      ? `Total Bobot: ${report.totalWeight}% (Dinormalisasi ke 100%)`
+      : `Total Bobot: ${report.totalWeight}% (Harus 100%)`;
+
+  const lastSavedText = ui.lastSavedAt
+    ? new Date(ui.lastSavedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
+    : cfg.updated_at
+      ? new Date(cfg.updated_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
+      : null;
+
+  const faseLabel = sig.faseLabel || (/[456]/.test(kelas) ? "Fase C" : /[23]/.test(kelas) ? "Fase B" : "Fase A");
 
   return `
-    <div class="space-y-5">
-      <!-- FILTER LAPORAN HASIL BELAJAR MURID -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Tahun Pelajaran</label>
-          <select id="report-filter-tahun" class="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold">
-            ${years.map((y) => `<option value="${escapeHtml(y)}" ${ctx.tahunPelajaran === y ? "selected" : ""}>${escapeHtml(y)}</option>`).join("")}
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Semester</label>
-          <select id="report-filter-semester" class="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold">
-            <option value="ALL" ${ctx.semester === "ALL" ? "selected" : ""}>Semua Semester</option>
-            <option value="1 (Ganjil)" ${ctx.semester === "1 (Ganjil)" ? "selected" : ""}>Semester 1 (Ganjil)</option>
-            <option value="2 (Genap)" ${ctx.semester === "2 (Genap)" ? "selected" : ""}>Semester 2 (Genap)</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Kelas</label>
-          <select id="report-filter-class" class="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold">
-            ${allowedClasses.map((c) => `<option value="${escapeHtml(c)}" ${ctx.kelas === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Mata Pelajaran (Terpisah per Mapel)</label>
-          <select id="report-filter-mapel" class="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold">
-            ${allowedSubjects.map((m) => `<option value="${escapeHtml(m)}" ${ctx.mapel === m ? "selected" : ""}>${escapeHtml(getSubjectShortLabel(m))}</option>`).join("")}
-          </select>
-        </div>
-      </div>
-
-      <!-- INFO KKTP, BOBOT NILAI AKHIR, & TOMBOL EKSPOR -->
-      <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200/80">
-        <div class="text-xs text-slate-700 space-y-1">
-          <div><strong class="text-[#0B192C]">Acuan KKTP (${escapeHtml(ctx.kelas)} — ${escapeHtml(ctx.mapel)}): ${kktpConfig.kktp}</strong></div>
-          <div class="text-[11px] text-slate-600">
-            Butuh Intervensi: <strong>${kktpConfig.butuhMin}–${kktpConfig.butuhMax}</strong> &bull;
-            Berkembang: <strong>${kktpConfig.berkMin}–${kktpConfig.berkMax}</strong> &bull;
-            Layak: <strong>${kktpConfig.layakMin}–${kktpConfig.layakMax}</strong> &bull;
-            Mahir: <strong>${kktpConfig.mahirMin}–${kktpConfig.mahirMax}</strong>
-          </div>
-          <div class="text-[11px] text-slate-700 flex flex-wrap items-center gap-2 pt-0.5">
-            <span>Rumus Nilai Akhir (bila Nilai Guru diisi): <strong>(Nilai Rapor × ${weights.rapor}%) + (Nilai Guru × ${weights.guru}%)</strong></span>
-            ${
-              admin
-                ? `<span class="inline-flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg border border-blue-200">
-                    <label class="text-[10px] font-bold">Rapor%</label>
-                    <input type="number" id="input-weight-rapor" min="0" max="100" value="${weights.rapor}" class="w-12 px-1 py-0.5 text-center text-[11px] font-bold border border-slate-300 rounded" />
-                    <label class="text-[10px] font-bold">Guru%</label>
-                    <input type="number" id="input-weight-guru" min="0" max="100" value="${weights.guru}" class="w-12 px-1 py-0.5 text-center text-[11px] font-bold border border-slate-300 rounded" />
-                    <button type="button" id="btn-save-report-weights" class="px-2 py-0.5 rounded bg-[#2563EB] text-white text-[10px] font-bold">Simpan Bobot</button>
-                  </span>`
-                : ""
-            }
-          </div>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button type="button" id="btn-report-export-xlsx" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5">
-            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
-            <span>EKSPOR XLSX</span>
-          </button>
-          <button type="button" id="btn-report-export-pdf" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-xs font-bold inline-flex items-center gap-1.5">
-            <i data-lucide="file-text" class="w-4 h-4"></i>
-            <span>EKSPOR PDF</span>
-          </button>
-          <button type="button" id="btn-report-export-docx" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5">
-            <i data-lucide="file" class="w-4 h-4"></i>
-            <span>EKSPOR DOCX</span>
-          </button>
-          <button type="button" id="btn-report-preview-print" class="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#0B192C] hover:bg-blue-900 text-white text-xs font-bold inline-flex items-center gap-1.5">
-            <i data-lucide="printer" class="w-4 h-4"></i>
-            <span>PRATINJAU &amp; CETAK</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- KOP & IDENTITAS LAPORAN -->
-      <div class="text-center space-y-0.5 pt-1">
-        <h3 class="text-base font-extrabold text-[#0B192C]">LAPORAN HASIL BELAJAR MURID</h3>
-        <div class="text-xs font-bold text-slate-700">${semTitle}</div>
-        <div class="text-xs font-bold text-slate-700">TAHUN PELAJARAN ${escapeHtml(ctx.tahunPelajaran)}</div>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-semibold text-slate-700 bg-slate-50 p-3 rounded-xl border border-slate-200">
-        <div>NAMA SEKOLAH : <strong class="text-slate-900">${escapeHtml(schoolName)}</strong></div>
-        <div>MATA PELAJARAN : <strong class="text-slate-900">${escapeHtml(ctx.mapel)}</strong></div>
-        <div>KELAS : <strong class="text-slate-900">${escapeHtml(ctx.kelas)}</strong></div>
-      </div>
-
-      <!-- TABEL LAPORAN SESUAI GAMBAR REFERENSI -->
-      <div class="sapa-table-wrap">
-        <table class="sapa-table border-collapse text-xs">
-          <thead>
-            <tr>
-              <th rowspan="2" class="bg-slate-100 text-slate-900 text-center align-middle border border-slate-300 w-10">NO</th>
-              <th rowspan="2" class="bg-slate-100 text-slate-900 align-middle border border-slate-300 min-w-[170px]">NAMA MURID</th>
-              <th colspan="${slmCount}" class="bg-[#FCD5B4] text-slate-900 text-center border border-slate-300">SUMATIF LINGKUP MATERI</th>
-              <th rowspan="2" class="bg-[#FCD5B4] text-slate-900 text-center align-middle border border-slate-300">RATA-RATA SUMATIF LINGKUP MATERI</th>
-              <th rowspan="2" class="bg-slate-100 text-slate-900 text-center align-middle border border-slate-300">SUMATIF TENGAH SEMESTER</th>
-              <th rowspan="2" class="bg-[#D8E4BC] text-slate-900 text-center align-middle border border-slate-300">SUMATIF AKHIR SEMESTER</th>
-              <th rowspan="2" class="bg-slate-100 text-slate-900 text-center align-middle border border-slate-300">NILAI RAPOR</th>
-              <th rowspan="2" class="bg-[#D9EDF7] text-slate-900 text-center align-middle border border-slate-300 min-w-[115px]">NILAI GURU (INPUT)</th>
-              <th rowspan="2" class="bg-slate-100 text-slate-900 text-center align-middle border border-slate-300">NILAI AKHIR</th>
-              <th rowspan="2" class="bg-slate-100 text-slate-900 text-center align-middle border border-slate-300">TAHAPAN CAPAIAN PEMBELAJARAN</th>
-              <th rowspan="2" class="bg-slate-100 text-slate-900 text-center align-middle border border-slate-300 w-14">RANK</th>
-            </tr>
-            <tr>
+    <div class="space-y-4">
+      <!-- Toolbar & Filter Panel -->
+      <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5 space-y-4 no-print">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-lg font-extrabold text-slate-900">Laporan Hasil Belajar Murid</h2>
+              <span data-rc-dirty-pill class="${ui.dirty ? "" : "hidden "}inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                ● Perubahan belum disimpan
+              </span>
               ${
-                slmAsms.length === 0
-                  ? `<th class="bg-orange-50 text-slate-600 text-center border border-slate-300 text-[11px]">SUMATIF 1</th>`
-                  : slmAsms
-                      .map(
-                        (a, i) => `<th title="${escapeHtml(a.judul)}" class="bg-orange-50 text-slate-800 text-center border border-slate-300 text-[11px]">SUMATIF ${i + 1}</th>`
-                      )
+                lastSavedText
+                  ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Tersimpan ${escapeHtml(lastSavedText)}</span>`
+                  : ""
+              }
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5">Rekapitulasi nilai Sumatif (SLM, STS, SAS), Kehadiran otomatis/override, Sikap, Nilai Rapor berbobot, &amp; Capaian Pembelajaran.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnRcRefresh" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5" title="Muat ulang data nilai ujian & absensi dari server">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Segarkan Data
+            </button>
+            <button id="btnRcEditIdentity" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5" title="Atur Nama/NIP Guru, Kepala Sekolah, & Tanggal Cetak">
+              <i data-lucide="id-card" class="w-3.5 h-3.5"></i> Identitas Cetak
+            </button>
+            <button id="btnRcSaveAll" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm">
+              <i data-lucide="save" class="w-3.5 h-3.5"></i> ${ui.saving ? "Menyimpan..." : "Simpan Perubahan"}
+            </button>
+          </div>
+        </div>
+
+        <!-- Baris Filter Utama -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">Tahun Pelajaran</label>
+            <select id="rcFilterTahun" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white">
+              ${years.map((y) => `<option value="${escapeHtml(y)}" ${y === tahun ? "selected" : ""}>${escapeHtml(y)}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">Semester</label>
+            <select id="rcFilterSemester" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white">
+              <option value="1 (Ganjil)" ${semester.includes("1") ? "selected" : ""}>Semester 1 (Ganjil)</option>
+              <option value="2 (Genap)" ${semester.includes("2") ? "selected" : ""}>Semester 2 (Genap)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">Kelas</label>
+            <select id="rcFilterKelas" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white">
+              ${
+                allowedClasses.length === 0
+                  ? `<option value="">Belum ada kelas</option>`
+                  : allowedClasses.map((k) => `<option value="${escapeHtml(k)}" ${k === kelas ? "selected" : ""}>${escapeHtml(k)}</option>`).join("")
+              }
+            </select>
+          </div>
+          <div class="lg:col-span-2">
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">Mata Pelajaran</label>
+            <select id="rcFilterMapel" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white">
+              ${
+                allowedSubjects.length === 0
+                  ? `<option value="">Belum ada mapel</option>`
+                  : allowedSubjects.map((m) => `<option value="${escapeHtml(m)}" ${m === mapel ? "selected" : ""}>${escapeHtml(m)}</option>`).join("")
+              }
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">KKTP Dinamis (0–100)</label>
+            <div class="flex items-center gap-1.5">
+              <input id="rcInputKktp" type="number" min="0" max="100" step="1" value="${escapeHtml(String(cfg.kktp ?? 73))}" class="w-20 px-2.5 py-2 rounded-xl border border-amber-300 bg-amber-50/70 text-xs font-extrabold text-center text-slate-900" />
+              <button id="btnRcToggleKktpPanel" type="button" class="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-700 whitespace-nowrap" title="Atur batas manual Layak & Mahir">
+                Batas ▾
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel Atur Batas Capaian Manual (Opsional) -->
+        <div id="rcKktpPanel" class="${ui.kktpPanelOpen ? "" : "hidden "}p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+          <div>
+            <div class="text-[11px] font-bold text-slate-600">Butuh Intervensi</div>
+            <div class="text-xs font-semibold text-rose-700 mt-1">&lt; ${bounds.kktp} (0 – ${bounds.butuhMax})</div>
+          </div>
+          <div>
+            <div class="text-[11px] font-bold text-slate-600">Berkembang</div>
+            <div class="text-xs font-semibold text-amber-700 mt-1">${bounds.berkMin} – ${bounds.berkMax}</div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Batas Minimal Layak (Otomatis: ${computeCapaianBounds(cfg.kktp).batas_layak})</label>
+            <input id="rcInputBatasLayak" type="number" min="${bounds.kktp}" max="100" placeholder="${computeCapaianBounds(cfg.kktp).batas_layak}" value="${cfg.batas_layak !== null && cfg.batas_layak !== undefined ? escapeHtml(String(cfg.batas_layak)) : ""}" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold bg-white" />
+          </div>
+          <div class="flex items-end gap-2">
+            <div class="flex-1">
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Batas Minimal Mahir (Otomatis: ${computeCapaianBounds(cfg.kktp).batas_mahir})</label>
+              <input id="rcInputBatasMahir" type="number" min="${bounds.batas_layak}" max="100" placeholder="${computeCapaianBounds(cfg.kktp).batas_mahir}" value="${cfg.batas_mahir !== null && cfg.batas_mahir !== undefined ? escapeHtml(String(cfg.batas_mahir)) : ""}" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold bg-white" />
+            </div>
+            <button id="btnRcResetBounds" type="button" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-bold text-slate-600">Auto</button>
+          </div>
+        </div>
+
+        <!-- Baris Kontrol Bobot, Kehadiran Dual-Scope, Aksi Massal & Ekspor -->
+        <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
+          <div class="flex flex-wrap items-center gap-2">
+            <span data-rc-total-weight class="px-2.5 py-1 rounded-xl border text-[11px] font-extrabold ${weightStatusClass}">
+              ${escapeHtml(weightStatusLabel)}
+            </span>
+            <button id="btnRcResetWeights" type="button" class="px-2.5 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700">
+              Reset Default (40/20/20/10/10)
+            </button>
+            <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer select-none px-2 py-1 rounded-lg hover:bg-slate-50">
+              <input id="rcToggleNormalize" type="checkbox" ${cfg.normalize_weights ? "checked" : ""} class="rounded border-slate-300 text-brand-600" />
+              Normalisasi otomatis ke 100%
+            </label>
+            <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer select-none px-2 py-1 rounded-lg hover:bg-slate-50">
+              <input id="rcTogglePreviewIncomplete" type="checkbox" ${ui.previewIncomplete ? "checked" : ""} class="rounded border-slate-300 text-brand-600" />
+              Pratinjau nilai belum lengkap
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
+              <span class="text-[11px] font-bold text-slate-500">Sumber Absensi:</span>
+              <select id="rcAttendanceMode" class="bg-transparent text-[11px] font-extrabold text-slate-800 focus:outline-none">
+                <option value="auto" ${cfg.attendance_mode === "auto" ? "selected" : ""}>Otomatis (Peran)</option>
+                <option value="daily" ${cfg.attendance_mode === "daily" ? "selected" : ""}>Harian Kelas</option>
+                <option value="subject" ${cfg.attendance_mode === "subject" ? "selected" : ""}>Khusus Mapel</option>
+              </select>
+            </div>
+
+            <div class="inline-flex items-center gap-1 bg-violet-50 border border-violet-200 rounded-xl px-2 py-1">
+              <span class="text-[11px] font-bold text-violet-800">Isi Sikap Kosong:</span>
+              <input id="rcBulkSikapInput" type="number" min="0" max="100" value="${escapeHtml(String(ui.bulkSikapValue || "85"))}" class="w-14 px-1.5 py-0.5 rounded-lg border border-violet-300 bg-white text-[11px] font-bold text-center" />
+              <button id="btnRcBulkFillSikap" type="button" class="px-2 py-0.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold">Terapkan</button>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <button id="btnRcPreviewPrint" type="button" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5">
+                <i data-lucide="printer" class="w-3.5 h-3.5"></i> Pratinjau &amp; Cetak
+              </button>
+              <button id="btnRcExportXlsx" type="button" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> XLSX
+              </button>
+              <button id="btnRcExportPdf" type="button" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1">
+                <i data-lucide="file-text" class="w-3.5 h-3.5"></i> PDF
+              </button>
+              <button id="btnRcExportDocx" type="button" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1">
+                <i data-lucide="file-type-2" class="w-3.5 h-3.5"></i> DOCX
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Area Dokumen Laporan Hasil Belajar (CONTOH REKAP + Print A4 Landscape) -->
+      <div id="rcPrintableSheet" class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-6 space-y-4">
+        <!-- Kop & Judul Resmi -->
+        <div class="text-center space-y-0.5 pb-2 border-b border-slate-200">
+          <div class="text-sm sm:text-base font-extrabold tracking-wide text-slate-900 uppercase">LAPORAN HASIL BELAJAR MURID</div>
+          <div class="text-xs sm:text-sm font-bold text-slate-800 uppercase">TAHUN PELAJARAN ${escapeHtml(tahun)} — SEMESTER ${escapeHtml(normalizeSemesterTitle(semester))}</div>
+          <div class="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-1 text-left text-[11px] sm:text-xs font-semibold text-slate-700 pt-2">
+            <div><span class="text-slate-500">NAMA SEKOLAH :</span> <span class="font-bold text-slate-900">${escapeHtml((school.schoolName || "SD NEGERI 40 BANDA ACEH").toUpperCase())}</span></div>
+            <div class="sm:text-center"><span class="text-slate-500">MATA PELAJARAN :</span> <span class="font-bold text-slate-900">${escapeHtml((mapel || "-").toUpperCase())}</span></div>
+            <div class="sm:text-right"><span class="text-slate-500">FASE / KELAS :</span> <span class="font-bold text-slate-900">${escapeHtml(faseLabel)} / ${escapeHtml(kelas || "-")}</span></div>
+          </div>
+        </div>
+
+        <!-- Tabel 3-Row Header + Bobot Interaktif -->
+        <div class="overflow-x-auto rounded-xl border border-slate-300">
+          <table class="w-full border-collapse text-xs sapa-rc-table">
+            <thead>
+              <!-- Baris Bobot % (Editable langsung di atas kolom) -->
+              <tr class="text-[11px] font-extrabold text-slate-800 bg-slate-50">
+                <th colspan="${2 + displaySlmColCount}" class="border border-slate-300 px-2 py-1.5 text-right uppercase tracking-wide text-slate-500">
+                  Bobot Penilaian (%) →
+                </th>
+                <th class="border border-slate-300 px-1.5 py-1 text-center sapa-rc-col-slm">
+                  <div class="inline-flex items-center justify-center gap-0.5">
+                    <input type="number" min="0" max="100" data-rc-weight="bobot_slm" value="${escapeHtml(String(cfg.bobot_slm))}" class="w-11 px-1 py-0.5 rounded border border-amber-400/70 bg-white/90 text-center text-xs font-extrabold text-slate-900" /><span>%</span>
+                  </div>
+                </th>
+                <th class="border border-slate-300 px-1.5 py-1 text-center sapa-rc-col-sts">
+                  <div class="inline-flex items-center justify-center gap-0.5">
+                    <input type="number" min="0" max="100" data-rc-weight="bobot_sts" value="${escapeHtml(String(cfg.bobot_sts))}" class="w-11 px-1 py-0.5 rounded border border-lime-500/60 bg-white/90 text-center text-xs font-extrabold text-slate-900" /><span>%</span>
+                  </div>
+                </th>
+                <th class="border border-slate-300 px-1.5 py-1 text-center sapa-rc-col-sas">
+                  <div class="inline-flex items-center justify-center gap-0.5">
+                    <input type="number" min="0" max="100" data-rc-weight="bobot_sas" value="${escapeHtml(String(cfg.bobot_sas))}" class="w-11 px-1 py-0.5 rounded border border-sky-400/70 bg-white/90 text-center text-xs font-extrabold text-slate-900" /><span>%</span>
+                  </div>
+                </th>
+                <th class="border border-slate-300 px-1.5 py-1 text-center sapa-rc-col-had">
+                  <div class="inline-flex items-center justify-center gap-0.5">
+                    <input type="number" min="0" max="100" data-rc-weight="bobot_kehadiran" value="${escapeHtml(String(cfg.bobot_kehadiran))}" class="w-11 px-1 py-0.5 rounded border border-rose-400/70 bg-white/90 text-center text-xs font-extrabold text-slate-900" /><span>%</span>
+                  </div>
+                </th>
+                <th class="border border-slate-300 px-1.5 py-1 text-center sapa-rc-col-sik">
+                  <div class="inline-flex items-center justify-center gap-0.5">
+                    <input type="number" min="0" max="100" data-rc-weight="bobot_sikap" value="${escapeHtml(String(cfg.bobot_sikap))}" class="w-11 px-1 py-0.5 rounded border border-violet-400/70 bg-white/90 text-center text-xs font-extrabold text-slate-900" /><span>%</span>
+                  </div>
+                </th>
+                <th data-rc-weight-sum-cell class="border border-slate-300 px-2 py-1 text-center ${isWeight100 ? "text-emerald-700 bg-emerald-50" : "text-rose-700 bg-rose-50"}">
+                  ${report.totalWeight}%
+                </th>
+                <th colspan="2" class="border border-slate-300 px-2 py-1 text-center text-[10px] font-semibold text-slate-500">
+                  KKTP: <span class="font-extrabold text-slate-800">${bounds.kktp}</span>
+                </th>
+              </tr>
+
+              <!-- Baris Header Grup -->
+              <tr class="bg-slate-100 text-[11px] font-extrabold text-slate-900 text-center uppercase">
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 w-10">NO</th>
+                <th rowspan="2" class="border border-slate-300 px-3 py-2 text-left min-w-[190px]">NAMA</th>
+                <th colspan="${displaySlmColCount}" class="border border-slate-300 px-2 py-1.5">SUMATIF LINGKUP MATERI</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[95px] sapa-rc-col-slm">RATA-RATA<br>SLM</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[78px] sapa-rc-col-sts">SUMATIF<br>TENGAH SEM.</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[78px] sapa-rc-col-sas">SUMATIF<br>AKHIR SEM.</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[115px] sapa-rc-col-had">KEHADIRAN</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[85px] sapa-rc-col-sik">SIKAP</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[80px] bg-slate-200/70">NILAI<br>RAPOR</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 min-w-[140px]">TAHAPAN CAPAIAN<br>PEMBELAJARAN</th>
+                <th rowspan="2" class="border border-slate-300 px-2 py-2 w-14">RANK</th>
+              </tr>
+
+              <!-- Baris Sub-header SLM 1..N -->
+              <tr class="bg-slate-50 text-[10px] font-bold text-slate-700 text-center">
+                ${
+                  slmCount === 0
+                    ? `<th class="border border-slate-300 px-2 py-1.5 min-w-[90px] text-slate-400">Belum ada SLM</th>`
+                    : report.slmColumns
+                        .map(
+                          (col) => `
+                        <th class="border border-slate-300 px-2 py-1.5 min-w-[82px]" title="${escapeHtml(col.title)}">
+                          <div class="font-extrabold text-slate-800">${escapeHtml(col.shortLabel)}</div>
+                          <div class="text-[9px] font-normal text-slate-500 truncate max-w-[96px] mx-auto">${escapeHtml(col.title)}</div>
+                        </th>`
+                        )
+                        .join("")
+                }
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                report.rows.length === 0
+                  ? `<tr><td colspan="${10 + displaySlmColCount}" class="border border-slate-300 px-4 py-8 text-center text-slate-500 font-semibold">Belum ada murid aktif pada kelas ${escapeHtml(kelas || "-")}.</td></tr>`
+                  : report.rows
+                      .map((r, rowIdx) => {
+                        const attInfo = r.attendanceInfo || {};
+                        const missingHint =
+                          r.missingComponents && r.missingComponents.length > 0
+                            ? `Menunggu: ${r.missingComponents.join(", ")}`
+                            : "";
+                        return `
+                          <tr class="hover:bg-slate-50/70 transition-colors">
+                            <td class="border border-slate-300 px-2 py-1.5 text-center font-semibold text-slate-600">${r.no}</td>
+                            <td class="border border-slate-300 px-2.5 py-1.5 font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(r.namaLengkap)}</td>
+                            ${
+                              slmCount === 0
+                                ? `<td class="border border-slate-300 px-2 py-1.5 text-center text-slate-400">-</td>`
+                                : report.slmColumns
+                                    .map(
+                                      (col) =>
+                                        `<td class="border border-slate-300 px-2 py-1.5 text-center font-medium text-slate-800">${escapeHtml(formatScoreCell(r.slmScores[col.id]))}</td>`
+                                    )
+                                    .join("")
+                            }
+                            <td class="border border-slate-300 px-2 py-1.5 text-center font-extrabold text-slate-900 sapa-rc-col-slm">${escapeHtml(formatScoreCell(r.avgSlm))}</td>
+                            <td class="border border-slate-300 px-2 py-1.5 text-center font-bold text-slate-800 sapa-rc-col-sts">${escapeHtml(formatScoreCell(r.sts))}</td>
+                            <td class="border border-slate-300 px-2 py-1.5 text-center font-bold text-slate-800 sapa-rc-col-sas">${escapeHtml(formatScoreCell(r.sas))}</td>
+                            <td class="border border-slate-300 px-1.5 py-1 text-center sapa-rc-col-had">
+                              <div class="flex flex-col items-center gap-0.5">
+                                <div class="inline-flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    step="1"
+                                    data-rc-attendance="${escapeHtml(r.studentId)}"
+                                    data-rc-nav="kehadiran"
+                                    data-row-idx="${rowIdx}"
+                                    value="${r.kehadiran !== null && r.kehadiran !== undefined ? escapeHtml(String(r.kehadiran)) : ""}"
+                                    placeholder="${escapeHtml(String(attInfo.autoScore ?? 100))}"
+                                    class="w-14 px-1.5 py-0.5 rounded-lg border ${attInfo.isOverride ? "border-purple-400 bg-purple-50 text-purple-900" : "border-slate-300 bg-white/90 text-slate-900"} text-center text-xs font-extrabold"
+                                  />
+                                  ${
+                                    attInfo.isOverride
+                                      ? `<button type="button" data-rc-reset-att="${escapeHtml(r.studentId)}" class="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-bold no-print" title="Kembalikan ke perhitungan otomatis (${attInfo.autoScore})">↺</button>`
+                                      : ""
+                                  }
+                                </div>
+                                <div data-rc-att-badge="${escapeHtml(r.studentId)}">${getAttendanceSourceBadgeHtml(attInfo)}</div>
+                              </div>
+                            </td>
+                            <td class="border border-slate-300 px-1.5 py-1 text-center sapa-rc-col-sik">
+                              <input
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="1"
+                                data-rc-sikap="${escapeHtml(r.studentId)}"
+                                data-rc-nav="sikap"
+                                data-row-idx="${rowIdx}"
+                                value="${r.sikap !== null && r.sikap !== undefined ? escapeHtml(String(r.sikap)) : ""}"
+                                placeholder="0-100"
+                                class="w-16 px-1.5 py-1 rounded-lg border border-violet-300 bg-white/95 text-center text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-violet-400"
+                              />
+                            </td>
+                            <td data-rc-row-rapor="${escapeHtml(r.studentId)}" class="border border-slate-300 px-2 py-1.5 text-center font-extrabold text-slate-900 bg-slate-50/70" title="${escapeHtml(missingHint)}">
+                              ${
+                                r.nilaiRapor !== null
+                                  ? `<span>${escapeHtml(String(r.nilaiRapor))}</span>${r.isPreviewRapor ? `<div class="text-[9px] font-semibold text-amber-600">pratinjau</div>` : ""}`
+                                  : `<span class="text-slate-400">-</span>${missingHint ? `<div class="text-[9px] font-normal text-slate-400 leading-tight">${escapeHtml(missingHint)}</div>` : ""}`
+                              }
+                            </td>
+                            <td data-rc-row-capaian="${escapeHtml(r.studentId)}" class="border border-slate-300 px-2 py-1.5 text-center">
+                              ${getCapaianBadgeHtml(r.capaian)}
+                            </td>
+                            <td data-rc-row-rank="${escapeHtml(r.studentId)}" class="border border-slate-300 px-2 py-1.5 text-center font-extrabold text-slate-900">
+                              ${r.rank !== null ? r.rank : "-"}
+                            </td>
+                          </tr>`;
+                      })
                       .join("")
               }
-            </tr>
-          </thead>
-          <tbody>
-            ${
-              rows.length === 0
-                ? `<tr><td colspan="${9 + slmCount}" class="py-8 text-center text-slate-400">Belum ada murid pada kelas ini.</td></tr>`
-                : rows
-                    .map((r) => {
-                      const catCls =
-                        r.capaian === "Mahir"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : r.capaian === "Layak"
-                          ? "bg-blue-100 text-blue-800"
-                          : r.capaian === "Berkembang"
-                          ? "bg-amber-100 text-amber-900"
-                          : r.capaian === "Butuh Intervensi"
-                          ? "bg-rose-100 text-rose-800"
-                          : "bg-slate-100 text-slate-600";
-                      return `
-                        <tr>
-                          <td class="text-center border border-slate-200 sapa-tabular">${r.no}.</td>
-                          <td class="font-semibold text-slate-900 border border-slate-200 whitespace-nowrap">${escapeHtml(r.namaLengkap)}</td>
-                          ${
-                            slmAsms.length === 0
-                              ? `<td class="text-center border border-slate-200 text-slate-400">-</td>`
-                              : r.slmScores
-                                  .map(
-                                    (val) => `<td class="text-center border border-slate-200 sapa-tabular ${val === null ? "text-slate-400" : "font-medium"}">${
-                                      val !== null ? escapeHtml(formatScoreNumber(val)) : "-"
-                                    }</td>`
-                                  )
-                                  .join("")
-                          }
-                          <td class="text-center border border-slate-200 font-bold sapa-tabular bg-orange-50/40">${escapeHtml(r.rataSlmDisplay)}</td>
-                          <td class="text-center border border-slate-200 sapa-tabular">${escapeHtml(r.stsDisplay)}</td>
-                          <td class="text-center border border-slate-200 font-semibold sapa-tabular bg-emerald-50/40">${escapeHtml(r.sasDisplay)}</td>
-                          <td class="text-center border border-slate-200 font-bold text-[#0B192C] sapa-tabular">${escapeHtml(r.raporDisplay)}</td>
-                          <td class="text-center border border-slate-200 bg-sky-50/40">
-                            <div class="flex items-center justify-center gap-1">
-                              <input type="number" min="0" max="100" step="0.01" data-manual-score-input="${r.studentId}"
-                                value="${r.nilaiGuru !== null ? r.nilaiGuru : ""}" placeholder="-"
-                                class="w-16 px-2 py-1 rounded-lg border border-sky-300 bg-white text-center text-xs font-bold focus:outline-none focus:border-[#2563EB]" />
-                              <button type="button" data-save-manual-score="${r.studentId}" title="Simpan Nilai Guru"
-                                class="px-2 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-bold">✓</button>
-                            </div>
-                          </td>
-                          <td class="text-center border border-slate-200 font-extrabold text-[#2563EB] sapa-tabular">${escapeHtml(r.akhirDisplay)}</td>
-                          <td class="text-center border border-slate-200">
-                            <span class="sapa-badge-nowrap px-2 py-0.5 rounded-lg text-[11px] font-bold ${catCls}">${escapeHtml(r.capaian)}</span>
-                          </td>
-                          <td class="text-center border border-slate-200 font-extrabold sapa-tabular">${r.rank !== null ? r.rank : "-"}</td>
-                        </tr>
-                      `;
-                    })
-                    .join("")
-            }
-          </tbody>
-          ${
-            rows.length > 0
-              ? `<tfoot>
-                  <tr class="bg-slate-100 font-extrabold text-[#0B192C]">
-                    <td colspan="2" class="text-center border border-slate-300 py-2.5">Rata-rata</td>
-                    ${
-                      slmAsms.length === 0
-                        ? `<td class="text-center border border-slate-300">-</td>`
-                        : columnAverages.slm
-                            .map((v) => `<td class="text-center border border-slate-300 sapa-tabular">${v !== null ? escapeHtml(formatScoreNumber(v)) : "-"}</td>`)
-                            .join("")
-                    }
-                    <td class="text-center border border-slate-300 sapa-tabular">${columnAverages.rataSlm !== null ? escapeHtml(formatScoreNumber(columnAverages.rataSlm)) : "-"}</td>
-                    <td class="text-center border border-slate-300 sapa-tabular">${columnAverages.nilaiSts !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiSts)) : "-"}</td>
-                    <td class="text-center border border-slate-300 sapa-tabular">${columnAverages.nilaiSas !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiSas)) : "-"}</td>
-                    <td class="text-center border border-slate-300 sapa-tabular">${columnAverages.nilaiRapor !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiRapor)) : "-"}</td>
-                    <td class="text-center border border-slate-300 sapa-tabular">${columnAverages.nilaiGuru !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiGuru)) : "-"}</td>
-                    <td class="text-center border border-slate-300 sapa-tabular">${columnAverages.nilaiAkhir !== null ? escapeHtml(formatScoreNumber(columnAverages.nilaiAkhir)) : "-"}</td>
-                    <td colspan="2" class="border border-slate-300"></td>
-                  </tr>
-                </tfoot>`
-              : ""
-          }
-        </table>
+            </tbody>
+            <tfoot>
+              <tr class="bg-slate-100 font-extrabold text-xs text-slate-900">
+                <td colspan="2" class="border border-slate-300 px-3 py-2 text-center uppercase">RATA-RATA</td>
+                ${
+                  slmCount === 0
+                    ? `<td class="border border-slate-300 px-2 py-2 text-center">-</td>`
+                    : report.slmColumns
+                        .map(
+                          (col) =>
+                            `<td data-rc-col-avg="slm:${escapeHtml(col.id)}" class="border border-slate-300 px-2 py-2 text-center">${escapeHtml(formatAvg2(report.columnAverages.slm[col.id]))}</td>`
+                        )
+                        .join("")
+                }
+                <td data-rc-col-avg="avgSlm" class="border border-slate-300 px-2 py-2 text-center sapa-rc-col-slm">${escapeHtml(formatAvg2(report.columnAverages.avgSlm))}</td>
+                <td data-rc-col-avg="sts" class="border border-slate-300 px-2 py-2 text-center sapa-rc-col-sts">${escapeHtml(formatAvg2(report.columnAverages.sts))}</td>
+                <td data-rc-col-avg="sas" class="border border-slate-300 px-2 py-2 text-center sapa-rc-col-sas">${escapeHtml(formatAvg2(report.columnAverages.sas))}</td>
+                <td data-rc-col-avg="kehadiran" class="border border-slate-300 px-2 py-2 text-center sapa-rc-col-had">${escapeHtml(formatAvg2(report.columnAverages.kehadiran))}</td>
+                <td data-rc-col-avg="sikap" class="border border-slate-300 px-2 py-2 text-center sapa-rc-col-sik">${escapeHtml(formatAvg2(report.columnAverages.sikap))}</td>
+                <td data-rc-col-avg="nilaiRapor" class="border border-slate-300 px-2 py-2 text-center bg-slate-200/70">${escapeHtml(formatAvg2(report.columnAverages.nilaiRapor))}</td>
+                <td colspan="2" class="border border-slate-300 px-2 py-2 text-center text-[10px] font-semibold text-slate-500">
+                  Mahir: ${report.capaianCounts.Mahir} | Layak: ${report.capaianCounts.Layak} | Berkembang: ${report.capaianCounts.Berkembang} | Intervensi: ${report.capaianCounts["Butuh Intervensi"]}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <!-- Keterangan KKTP Dinamis & Tanda Tangan -->
+        <div class="pt-3 space-y-4 text-xs text-slate-700">
+          <div data-rc-kktp-legend class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="font-extrabold text-slate-900">KETERANGAN : KKTP = ${bounds.kktp}</span>
+              <span class="mx-2 text-slate-300">|</span>
+              <span>Butuh Intervensi: <strong class="text-rose-700">&lt; ${bounds.kktp}</strong></span>
+              <span class="mx-1.5 text-slate-300">•</span>
+              <span>Berkembang: <strong class="text-amber-700">${bounds.berkMin} – ${bounds.berkMax}</strong></span>
+              <span class="mx-1.5 text-slate-300">•</span>
+              <span>Layak: <strong class="text-sky-700">${bounds.layakMin} – ${bounds.layakMax}</strong></span>
+              <span class="mx-1.5 text-slate-300">•</span>
+              <span>Mahir: <strong class="text-emerald-700">&ge; ${bounds.mahirMin}</strong></span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2 text-xs text-slate-800">
+            <div class="sm:text-left">
+              <div class="text-slate-500">Mengetahui,</div>
+              <div class="font-bold">${escapeHtml(sig.jabatanKepsek)}</div>
+              <div class="h-14"></div>
+              <div class="font-extrabold underline">${escapeHtml(sig.namaKepsek)}</div>
+              <div>NIP. ${escapeHtml(sig.nipKepsek || "-")}</div>
+            </div>
+            <div class="sm:text-right">
+              <div>${escapeHtml(sig.tempatCetak)}, ${escapeHtml(sig.tanggalFormatted)}</div>
+              <div class="font-bold">${escapeHtml(sig.jabatanGuru)}</div>
+              <div class="h-14"></div>
+              <div class="font-extrabold underline">${escapeHtml(sig.namaGuru)}</div>
+              <div>NIP. ${escapeHtml(sig.nipGuru || "-")}</div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   `;
 }
 
-export function bindStudentReportEvents() {
-  document.getElementById("report-filter-tahun")?.addEventListener("change", (e) => {
-    state.filters.reportTahun = e.target.value;
-    triggerRender();
-  });
-  document.getElementById("report-filter-semester")?.addEventListener("change", (e) => {
-    state.filters.reportSemester = e.target.value;
-    triggerRender();
-  });
-  document.getElementById("report-filter-class")?.addEventListener("change", (e) => {
-    state.filters.reportClass = e.target.value;
-    triggerRender();
-  });
-  document.getElementById("report-filter-mapel")?.addEventListener("change", (e) => {
-    state.filters.reportMapel = e.target.value;
-    triggerRender();
+function updateComputedDomInPlace() {
+  const { tahun, semester, kelas, mapel } = resolveCurrentScope();
+  const ui = getReportUiState();
+  const report = computeStudentReportData({
+    kelas,
+    mataPelajaran: mapel,
+    semester,
+    tahunPelajaran: tahun,
+    configOverride: ui.draftConfig,
+    draftEntries: ui.draftEntries,
+    previewIncomplete: Boolean(ui.previewIncomplete)
   });
 
-  document.getElementById("btn-save-report-weights")?.addEventListener("click", () => {
-    const wr = Number(document.getElementById("input-weight-rapor")?.value || 0);
-    const wg = Number(document.getElementById("input-weight-guru")?.value || 0);
-    if (!Number.isFinite(wr) || !Number.isFinite(wg) || wr < 0 || wg < 0 || wr + wg !== 100) {
-      showToast("Total bobot Nilai Rapor + Nilai Guru harus tepat 100%.", "warning");
+  const dirtyPill = document.querySelector("[data-rc-dirty-pill]");
+  if (dirtyPill) dirtyPill.classList.toggle("hidden", !ui.dirty);
+
+  const isWeight100 = report.totalWeight === 100;
+  const weightBadge = document.querySelector("[data-rc-total-weight]");
+  if (weightBadge) {
+    weightBadge.className = `px-2.5 py-1 rounded-xl border text-[11px] font-extrabold ${
+      isWeight100
+        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+        : report.config.normalize_weights && report.totalWeight > 0
+          ? "bg-amber-50 text-amber-800 border-amber-200"
+          : "bg-rose-50 text-rose-700 border-rose-200"
+    }`;
+    weightBadge.textContent = isWeight100
+      ? "Total Bobot: 100% (Pas)"
+      : report.config.normalize_weights && report.totalWeight > 0
+        ? `Total Bobot: ${report.totalWeight}% (Dinormalisasi ke 100%)`
+        : `Total Bobot: ${report.totalWeight}% (Harus 100%)`;
+  }
+
+  const weightSumCell = document.querySelector("[data-rc-weight-sum-cell]");
+  if (weightSumCell) {
+    weightSumCell.textContent = `${report.totalWeight}%`;
+    weightSumCell.className = `border border-slate-300 px-2 py-1 text-center ${
+      isWeight100 ? "text-emerald-700 bg-emerald-50" : "text-rose-700 bg-rose-50"
+    }`;
+  }
+
+  report.rows.forEach((r) => {
+    const raporEl = document.querySelector(`[data-rc-row-rapor="${CSS.escape(r.studentId)}"]`);
+    if (raporEl) {
+      const hint =
+        r.missingComponents && r.missingComponents.length > 0
+          ? `Menunggu: ${r.missingComponents.join(", ")}`
+          : "";
+      raporEl.title = hint;
+      raporEl.innerHTML =
+        r.nilaiRapor !== null
+          ? `<span>${escapeHtml(String(r.nilaiRapor))}</span>${r.isPreviewRapor ? `<div class="text-[9px] font-semibold text-amber-600">pratinjau</div>` : ""}`
+          : `<span class="text-slate-400">-</span>${hint ? `<div class="text-[9px] font-normal text-slate-400 leading-tight">${escapeHtml(hint)}</div>` : ""}`;
+    }
+    const capEl = document.querySelector(`[data-rc-row-capaian="${CSS.escape(r.studentId)}"]`);
+    if (capEl) capEl.innerHTML = getCapaianBadgeHtml(r.capaian);
+
+    const rankEl = document.querySelector(`[data-rc-row-rank="${CSS.escape(r.studentId)}"]`);
+    if (rankEl) rankEl.textContent = r.rank !== null ? String(r.rank) : "-";
+
+    const badgeEl = document.querySelector(`[data-rc-att-badge="${CSS.escape(r.studentId)}"]`);
+    if (badgeEl) badgeEl.innerHTML = getAttendanceSourceBadgeHtml(r.attendanceInfo);
+  });
+
+  const avgCells = {
+    avgSlm: report.columnAverages.avgSlm,
+    sts: report.columnAverages.sts,
+    sas: report.columnAverages.sas,
+    kehadiran: report.columnAverages.kehadiran,
+    sikap: report.columnAverages.sikap,
+    nilaiRapor: report.columnAverages.nilaiRapor
+  };
+  Object.entries(avgCells).forEach(([k, v]) => {
+    const el = document.querySelector(`[data-rc-col-avg="${k}"]`);
+    if (el) el.textContent = formatAvg2(v);
+  });
+
+  const legend = document.querySelector("[data-rc-kktp-legend]");
+  if (legend) {
+    const b = report.bounds;
+    legend.innerHTML = `
+      <div>
+        <span class="font-extrabold text-slate-900">KETERANGAN : KKTP = ${b.kktp}</span>
+        <span class="mx-2 text-slate-300">|</span>
+        <span>Butuh Intervensi: <strong class="text-rose-700">&lt; ${b.kktp}</strong></span>
+        <span class="mx-1.5 text-slate-300">•</span>
+        <span>Berkembang: <strong class="text-amber-700">${b.berkMin} – ${b.berkMax}</strong></span>
+        <span class="mx-1.5 text-slate-300">•</span>
+        <span>Layak: <strong class="text-sky-700">${b.layakMin} – ${b.layakMax}</strong></span>
+        <span class="mx-1.5 text-slate-300">•</span>
+        <span>Mahir: <strong class="text-emerald-700">&ge; ${b.mahirMin}</strong></span>
+      </div>`;
+  }
+}
+
+export function bindStudentReportEvents(opts = {}) {
+  const { openDocumentPreview, navigateTo } = opts || {};
+  const ui = getReportUiState();
+
+  const confirmLeaveIfDirty = () => {
+    if (!ui.dirty) return true;
+    return window.confirm("Ada perubahan yang belum disimpan. Lanjutkan tanpa menyimpan?");
+  };
+
+  document.getElementById("rcFilterTahun")?.addEventListener("change", (e) => {
+    if (!confirmLeaveIfDirty()) {
+      e.target.value = state.filters.reportTahun;
       return;
     }
-    state.settings.reportWeights = { rapor: wr, guru: wg };
-    try {
-      localStorage.setItem(storageKey("report_weights_v1"), JSON.stringify(state.settings.reportWeights));
-    } catch (_) {}
-    showToast(`Bobot Nilai Akhir disimpan (${wr}% Rapor + ${wg}% Guru).`, "success");
+    state.filters.reportTahun = e.target.value;
+    ui.draftConfig = null;
     triggerRender();
   });
 
-  document.querySelectorAll("[data-save-manual-score]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const studentId = btn.getAttribute("data-save-manual-score");
-      const inp = document.querySelector(`[data-manual-score-input="${studentId}"]`);
-      const rawVal = inp ? inp.value.trim() : "";
-      const ctx = getReportContext();
+  document.getElementById("rcFilterSemester")?.addEventListener("change", (e) => {
+    if (!confirmLeaveIfDirty()) {
+      e.target.value = state.filters.reportSemester;
+      return;
+    }
+    state.filters.reportSemester = e.target.value;
+    ui.draftConfig = null;
+    triggerRender();
+  });
 
-      if (rawVal !== "" && (Number(rawVal) < 0 || Number(rawVal) > 100 || isNaN(Number(rawVal)))) {
-        showToast("Nilai Guru harus berada di rentang 0–100.", "warning");
-        return;
-      }
-      const res = await saveStudentManualScore({
-        studentId,
-        kelas: ctx.kelas,
-        mapel: ctx.mapel,
-        semester: ctx.semester,
-        tahunPelajaran: ctx.tahunPelajaran,
-        nilaiGuru: rawVal === "" ? null : Number(rawVal)
-      });
-      if (!res.ok) {
-        showToast(res.error, "error");
-        return;
-      }
-      showToast("Nilai Guru berhasil disimpan & nilai akhir diperbarui.", "success");
+  document.getElementById("rcFilterKelas")?.addEventListener("change", (e) => {
+    if (!confirmLeaveIfDirty()) {
+      e.target.value = state.filters.reportClass;
+      return;
+    }
+    state.filters.reportClass = e.target.value;
+    ui.draftConfig = null;
+    triggerRender();
+  });
+
+  document.getElementById("rcFilterMapel")?.addEventListener("change", (e) => {
+    if (!confirmLeaveIfDirty()) {
+      e.target.value = state.filters.reportMapel;
+      return;
+    }
+    state.filters.reportMapel = e.target.value;
+    ui.draftConfig = null;
+    triggerRender();
+  });
+
+  document.getElementById("btnRcRefresh")?.addEventListener("click", async () => {
+    await fetchAllData(true, true);
+    triggerRender();
+  });
+
+  document.getElementById("btnRcEditIdentity")?.addEventListener("click", () => {
+    const go = typeof navigateTo === "function" ? navigateTo : routerNavigateTo;
+    go("pengaturan_cetak");
+  });
+
+  // KKTP & Capaian Bounds
+  document.getElementById("btnRcToggleKktpPanel")?.addEventListener("click", () => {
+    ui.kktpPanelOpen = !ui.kktpPanelOpen;
+    triggerRender();
+  });
+
+  document.getElementById("rcInputKktp")?.addEventListener("input", (e) => {
+    const val = e.target.value === "" ? 73 : clampScore(e.target.value, 0, 100);
+    if (val === null) return;
+    ui.draftConfig = { ...ui.draftConfig, kktp: val };
+    ui.dirty = true;
+    updateComputedDomInPlace();
+  });
+
+  document.getElementById("rcInputBatasLayak")?.addEventListener("input", (e) => {
+    const val = e.target.value === "" ? null : clampScore(e.target.value, 0, 100);
+    ui.draftConfig = { ...ui.draftConfig, batas_layak: val };
+    ui.dirty = true;
+    updateComputedDomInPlace();
+  });
+
+  document.getElementById("rcInputBatasMahir")?.addEventListener("input", (e) => {
+    const val = e.target.value === "" ? null : clampScore(e.target.value, 0, 100);
+    ui.draftConfig = { ...ui.draftConfig, batas_mahir: val };
+    ui.dirty = true;
+    updateComputedDomInPlace();
+  });
+
+  document.getElementById("btnRcResetBounds")?.addEventListener("click", () => {
+    ui.draftConfig = { ...ui.draftConfig, batas_layak: null, batas_mahir: null };
+    ui.dirty = true;
+    triggerRender();
+  });
+
+  // Weight inputs
+  document.querySelectorAll("[data-rc-weight]").forEach((inp) => {
+    inp.addEventListener("input", () => {
+      const key = inp.getAttribute("data-rc-weight");
+      const val = inp.value === "" ? 0 : Math.max(0, Math.min(100, Number(inp.value) || 0));
+      ui.draftConfig = { ...ui.draftConfig, [key]: val };
+      ui.dirty = true;
+      updateComputedDomInPlace();
+    });
+  });
+
+  document.getElementById("btnRcResetWeights")?.addEventListener("click", () => {
+    ui.draftConfig = {
+      ...ui.draftConfig,
+      bobot_slm: 40,
+      bobot_sts: 20,
+      bobot_sas: 20,
+      bobot_kehadiran: 10,
+      bobot_sikap: 10,
+      normalize_weights: false
+    };
+    ui.dirty = true;
+    triggerRender();
+  });
+
+  document.getElementById("rcToggleNormalize")?.addEventListener("change", (e) => {
+    ui.draftConfig = { ...ui.draftConfig, normalize_weights: Boolean(e.target.checked) };
+    ui.dirty = true;
+    triggerRender();
+  });
+
+  document.getElementById("rcTogglePreviewIncomplete")?.addEventListener("change", (e) => {
+    ui.previewIncomplete = Boolean(e.target.checked);
+    triggerRender();
+  });
+
+  document.getElementById("rcAttendanceMode")?.addEventListener("change", (e) => {
+    ui.draftConfig = { ...ui.draftConfig, attendance_mode: e.target.value };
+    ui.dirty = true;
+    triggerRender();
+  });
+
+  // Attendance Override inline
+  document.querySelectorAll("[data-rc-attendance]").forEach((inp) => {
+    inp.addEventListener("input", () => {
+      const sid = inp.getAttribute("data-rc-attendance");
+      const raw = inp.value.trim();
+      const val = raw === "" ? null : clampScore(raw, 0, 100);
+      ui.draftEntries[sid] = {
+        ...(ui.draftEntries[sid] || {}),
+        kehadiran_override: val
+      };
+      ui.dirty = true;
+      updateComputedDomInPlace();
+    });
+  });
+
+  document.querySelectorAll("[data-rc-reset-att]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sid = btn.getAttribute("data-rc-reset-att");
+      ui.draftEntries[sid] = {
+        ...(ui.draftEntries[sid] || {}),
+        kehadiran_override: null
+      };
+      ui.dirty = true;
       triggerRender();
     });
   });
 
-  document.getElementById("btn-report-export-xlsx")?.addEventListener("click", () => {
-    exportStudentReportExcel(computeStudentReportData(getReportContext()));
+  // Sikap inline + keyboard navigation (Enter/ArrowUp/ArrowDown)
+  const navInputs = Array.from(document.querySelectorAll('[data-rc-nav="sikap"]'));
+  navInputs.forEach((inp) => {
+    inp.addEventListener("input", () => {
+      const sid = inp.getAttribute("data-rc-sikap");
+      const raw = inp.value.trim();
+      const val = raw === "" ? null : clampScore(raw, 0, 100);
+      ui.draftEntries[sid] = {
+        ...(ui.draftEntries[sid] || {}),
+        sikap: val
+      };
+      ui.dirty = true;
+      updateComputedDomInPlace();
+    });
+
+    inp.addEventListener("keydown", (e) => {
+      const rowIdx = Number(inp.getAttribute("data-row-idx"));
+      if (e.key === "Enter" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const next = document.querySelector(`[data-rc-nav="sikap"][data-row-idx="${rowIdx + 1}"]`);
+        if (next) {
+          next.focus();
+          next.select?.();
+        }
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        const prev = document.querySelector(`[data-rc-nav="sikap"][data-row-idx="${rowIdx - 1}"]`);
+        if (prev) {
+          prev.focus();
+          prev.select?.();
+        }
+      }
+    });
   });
-  document.getElementById("btn-report-export-pdf")?.addEventListener("click", () => {
-    exportStudentReportPdf(computeStudentReportData(getReportContext()));
+
+  // Bulk Fill Sikap kosong
+  document.getElementById("rcBulkSikapInput")?.addEventListener("input", (e) => {
+    ui.bulkSikapValue = e.target.value;
   });
-  document.getElementById("btn-report-export-docx")?.addEventListener("click", () => {
-    exportStudentReportDocx(computeStudentReportData(getReportContext()));
+
+  document.getElementById("btnRcBulkFillSikap")?.addEventListener("click", () => {
+    const { tahun, semester, kelas, mapel } = resolveCurrentScope();
+    const fillVal = clampScore(ui.bulkSikapValue, 0, 100);
+    if (fillVal === null) {
+      showToast("Masukkan angka nilai Sikap antara 0 sampai 100.", "warning");
+      return;
+    }
+    const report = computeStudentReportData({
+      kelas,
+      mataPelajaran: mapel,
+      semester,
+      tahunPelajaran: tahun,
+      configOverride: ui.draftConfig,
+      draftEntries: ui.draftEntries,
+      previewIncomplete: Boolean(ui.previewIncomplete)
+    });
+    const { nextDraft, updatedCount } = bulkFillEmptySikapEntries({
+      rows: report.rows,
+      draftEntries: ui.draftEntries,
+      fillValue: fillVal
+    });
+    ui.draftEntries = nextDraft;
+    if (updatedCount > 0) {
+      ui.dirty = true;
+      showToast(`${updatedCount} kolom Sikap yang masih kosong diisi ${fillVal}.`, "success");
+      triggerRender();
+    } else {
+      showToast("Semua kolom Sikap murid sudah terisi.", "info");
+    }
   });
-  document.getElementById("btn-report-preview-print")?.addEventListener("click", () => {
+
+  // Save All Changes
+  document.getElementById("btnRcSaveAll")?.addEventListener("click", async () => {
+    const { tahun, semester, kelas, mapel } = resolveCurrentScope();
+    if (!kelas || !mapel) {
+      showToast("Pilih Kelas dan Mata Pelajaran terlebih dahulu.", "warning");
+      return;
+    }
+
+    ui.saving = true;
+    triggerRender();
+
+    try {
+      const cfgToSave = {
+        ...ui.draftConfig,
+        tahun_pelajaran: tahun,
+        semester,
+        kelas,
+        mata_pelajaran: mapel
+      };
+      const resCfg = await saveReportCardConfig(cfgToSave);
+      const resEnt = await saveReportCardEntriesBatch({
+        tahunPelajaran: tahun,
+        semester,
+        kelas,
+        mataPelajaran: mapel,
+        entriesMap: ui.draftEntries
+      });
+
+      ui.dirty = false;
+      ui.lastSavedAt = new Date().toISOString();
+      ui.draftEntries = {};
+      ui.draftConfig = { ...resCfg.config };
+
+      if (resCfg.syncedRemote && resEnt.syncedRemote) {
+        showToast("Laporan Hasil Belajar berhasil disimpan ke server SAPA.", "success");
+      } else {
+        showToast(
+          "Perubahan tersimpan di perangkat (lokal). Sinkronisasi server akan menyusul saat tabel/koneksi siap.",
+          "warning"
+        );
+      }
+    } finally {
+      ui.saving = false;
+      triggerRender();
+    }
+  });
+
+  // Export & Preview buttons
+  const getExportParams = () => {
+    const { tahun, semester, kelas, mapel } = resolveCurrentScope();
+    return {
+      tahunPelajaran: tahun,
+      semester,
+      kelas,
+      mataPelajaran: mapel,
+      configOverride: ui.draftConfig,
+      draftEntries: ui.draftEntries,
+      previewIncomplete: Boolean(ui.previewIncomplete)
+    };
+  };
+
+  document.getElementById("btnRcPreviewPrint")?.addEventListener("click", () => {
+    const params = getExportParams();
+    if (typeof openDocumentPreview === "function") {
+      openDocumentPreview("student_report", params);
+      return;
+    }
     state.previewModal = {
       ...state.previewModal,
       open: true,
       type: "student_report",
       paperSize: "a4",
-      orientation: "landscape",
-      params: getReportContext()
+      params
     };
     triggerRender();
+  });
+  document.getElementById("btnRcExportXlsx")?.addEventListener("click", () => {
+    exportStudentReportExcel(getExportParams());
+  });
+  document.getElementById("btnRcExportPdf")?.addEventListener("click", () => {
+    exportStudentReportPdf(getExportParams());
+  });
+  document.getElementById("btnRcExportDocx")?.addEventListener("click", () => {
+    exportStudentReportDocx(getExportParams());
   });
 }

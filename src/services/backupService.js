@@ -22,6 +22,8 @@ const RESTORE_TABLE_ALLOWLIST = new Set([
   "school_settings",
   "teacher_administrations",
   "student_manual_scores",
+  "report_card_configs",
+  "report_card_entries",
   "backup_restore_logs"
 ]);
 
@@ -56,7 +58,7 @@ const RESTORE_COLUMN_ALLOWLIST = {
   ]),
   attendance: new Set([
     "id", "student_id", "kelas", "tanggal", "status", "keterangan",
-    "catatan_audit", "created_at"
+    "catatan_audit", "mata_pelajaran", "sesi", "created_at"
   ]),
   school_settings: new Set([
     "id", "gov_line1", "gov_line2", "nama_sekolah", "alamat_sekolah", "kota",
@@ -70,6 +72,18 @@ const RESTORE_COLUMN_ALLOWLIST = {
   student_manual_scores: new Set([
     "id", "student_id", "kelas", "mata_pelajaran", "semester", "tahun_pelajaran",
     "nilai_guru", "updated_by", "history_json", "updated_at"
+  ]),
+  report_card_configs: new Set([
+    "id", "tahun_pelajaran", "semester", "kelas", "mata_pelajaran",
+    "kktp", "batas_layak", "batas_mahir",
+    "bobot_slm", "bobot_sts", "bobot_sas", "bobot_kehadiran", "bobot_sikap",
+    "normalize_weights", "attendance_mode", "slm_order_json", "print_meta_json",
+    "updated_by", "created_at", "updated_at"
+  ]),
+  report_card_entries: new Set([
+    "id", "tahun_pelajaran", "semester", "kelas", "mata_pelajaran", "student_id",
+    "sikap", "kehadiran_override", "catatan", "history_json",
+    "updated_by", "created_at", "updated_at"
   ])
 };
 
@@ -199,7 +213,11 @@ export function getLiveBackupModuleCounts() {
     students: (d.students || []).length,
     attendance: (d.attendance || []).length,
     assessments: (d.assessments || []).length + (d.questions || []).length,
-    results: (d.exam_sessions || []).length + (d.student_manual_scores || []).length
+    results:
+      (d.exam_sessions || []).length +
+      (d.student_manual_scores || []).length +
+      (d.report_card_configs || []).length +
+      (d.report_card_entries || []).length
   };
 }
 
@@ -220,7 +238,9 @@ function getBackupCountsFromModules(modulesObj = {}) {
       (Array.isArray(modulesObj.assessments?.questions) ? modulesObj.assessments.questions.length : 0),
     results:
       (Array.isArray(modulesObj.results?.exam_sessions) ? modulesObj.results.exam_sessions.length : 0) +
-      (Array.isArray(modulesObj.results?.student_manual_scores) ? modulesObj.results.student_manual_scores.length : 0)
+      (Array.isArray(modulesObj.results?.student_manual_scores) ? modulesObj.results.student_manual_scores.length : 0) +
+      (Array.isArray(modulesObj.results?.report_card_configs) ? modulesObj.results.report_card_configs.length : 0) +
+      (Array.isArray(modulesObj.results?.report_card_entries) ? modulesObj.results.report_card_entries.length : 0)
   };
 }
 
@@ -326,7 +346,9 @@ export async function buildBackupPayload(selectedModuleKeys, backupType = "full"
   if (keys.includes("results")) {
     modules.results = {
       exam_sessions: d.exam_sessions || [],
-      student_manual_scores: d.student_manual_scores || []
+      student_manual_scores: d.student_manual_scores || [],
+      report_card_configs: d.report_card_configs || [],
+      report_card_entries: d.report_card_entries || []
     };
   }
 
@@ -565,6 +587,8 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
     if (modulesToRestore.includes("results")) {
       await clearTableBeforeReplace(supabaseClient, "exam_sessions");
       await clearTableBeforeReplace(supabaseClient, "student_manual_scores");
+      await clearTableBeforeReplace(supabaseClient, "report_card_entries");
+      await clearTableBeforeReplace(supabaseClient, "report_card_configs");
     }
     if (modulesToRestore.includes("attendance")) {
       await clearTableBeforeReplace(supabaseClient, "attendance");
@@ -698,11 +722,19 @@ export async function executeRestore(parsedBackup, { selectedModules, mode = "me
     report(nextStepPct(), "Memulihkan Hasil Ujian & Rekap Nilai...");
     const resSes = await upsertRowsWithFallback(supabaseClient, "exam_sessions", mods.results.exam_sessions || []);
     const resManual = await upsertRowsWithFallback(supabaseClient, "student_manual_scores", mods.results.student_manual_scores || []);
-    warnings.push(...resSes.warnings, ...resManual.warnings);
+    const resRcCfg = await upsertRowsWithFallback(supabaseClient, "report_card_configs", mods.results.report_card_configs || []);
+    const resRcEnt = await upsertRowsWithFallback(supabaseClient, "report_card_entries", mods.results.report_card_entries || []);
+    warnings.push(...resSes.warnings, ...resManual.warnings, ...resRcCfg.warnings, ...resRcEnt.warnings);
     try {
       localStorage.setItem(storageKey("manual_scores_v1"), JSON.stringify(mods.results.student_manual_scores || []));
+      if (Array.isArray(mods.results.report_card_configs)) {
+        localStorage.setItem(storageKey("report_card_configs_v1"), JSON.stringify(mods.results.report_card_configs));
+      }
+      if (Array.isArray(mods.results.report_card_entries)) {
+        localStorage.setItem(storageKey("report_card_entries_v1"), JSON.stringify(mods.results.report_card_entries));
+      }
     } catch (_) {}
-    restoredCounts.results = resSes.count + resManual.count;
+    restoredCounts.results = resSes.count + resManual.count + resRcCfg.count + resRcEnt.count;
   }
 
   report(95, "Menyegarkan data aplikasi dari server SAPA...");

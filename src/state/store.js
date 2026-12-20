@@ -79,7 +79,9 @@ export const state = {
     exam_sessions: [],
     attendance: [],
     teacher_administrations: [],
-    student_manual_scores: []
+    student_manual_scores: [],
+    report_card_configs: [],
+    report_card_entries: []
   },
 
   filters: {
@@ -225,6 +227,17 @@ export const state = {
       isUploading: false
     },
     deleteAdminDocModal: { open: false, docObj: null },
+    reportCardUi: {
+      draftConfig: null,
+      draftEntries: {},
+      dirty: false,
+      saving: false,
+      lastSavedAt: null,
+      previewIncomplete: false,
+      kktpPanelOpen: false,
+      bulkSikapOpen: false,
+      bulkSikapValue: "85"
+    },
     kktpConfigModal: {
       open: false,
       kelas: "",
