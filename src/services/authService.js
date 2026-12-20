@@ -432,6 +432,11 @@ export async function forceStudentLogoutToLogin(title, message, { clearAssessmen
   state._postExamThanksModal = { open: false, title: "", mapel: "", isAutoTimeout: false };
   state.loginTab = "student";
   state._authAlertModal = { open: true, title, message };
+  if (state.modals) {
+    if (state.modals.moveStudentsModal) state.modals.moveStudentsModal.open = false;
+    if (state.modals.bulkDeleteStudentsModal) state.modals.bulkDeleteStudentsModal.open = false;
+    if (state.modals.studentToolbarMenus) state.modals.studentToolbarMenus = { move: false, del: false, print: false };
+  }
   syncBrowserUrl("/login/", { replace: true });
   triggerRender();
 }
@@ -570,6 +575,11 @@ export async function logoutSession(silent = false) {
   state._portalFullscreenAlert = { open: false, reason: "" };
   state._preExamPrayerModal = { open: false, assessmentId: "", title: "", mapel: "", durasi: 60, isResume: false };
   state._postExamThanksModal = { open: false, title: "", mapel: "", isAutoTimeout: false };
+  if (state.modals) {
+    if (state.modals.moveStudentsModal) state.modals.moveStudentsModal.open = false;
+    if (state.modals.bulkDeleteStudentsModal) state.modals.bulkDeleteStudentsModal.open = false;
+    if (state.modals.studentToolbarMenus) state.modals.studentToolbarMenus = { move: false, del: false, print: false };
+  }
   if (!silent) showToast("Anda telah keluar dari aplikasi.", "info");
   syncBrowserUrl("/login/");
   triggerRender();

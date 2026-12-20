@@ -43,6 +43,25 @@ function ensureStudentUiModals() {
   }
 }
 
+function isStudentAdminAuthorized(profile = state.session?.profile) {
+  if (!profile) return false;
+  const role = String(profile.role || "").trim().toLowerCase();
+  if (role === "guru" || role === "student" || role === "murid") return false;
+  return isAdminUser(profile);
+}
+
+function assertAdminStudentManagement() {
+  if (isStudentAdminAuthorized(state.session?.profile)) return true;
+  ensureStudentUiModals();
+  state.modals.moveStudentsModal.open = false;
+  state.modals.bulkDeleteStudentsModal.open = false;
+  state.modals.studentToolbarMenus.move = false;
+  state.modals.studentToolbarMenus.del = false;
+  showToast("Akses ditolak: fitur ini hanya untuk Admin.", "error");
+  triggerRender();
+  return false;
+}
+
 function getStudentClassCountMap(students = []) {
   const map = new Map();
   (students || []).forEach((s) => {
@@ -103,10 +122,14 @@ function generateUniqueStudentToken(usedTokensSet) {
 export function renderStudentsPage() {
   ensureStudentUiModals();
   const allowedClasses = getAllowedClasses();
-  const isAdmin = isAdminUser(state.session?.profile);
+  const isAdmin = isStudentAdminAuthorized(state.session?.profile);
   const clsFilter = state.filters.studentClass || "ALL";
   const qSearch = String(state.filters.studentSearch || "").trim().toLowerCase();
   const menus = state.modals.studentToolbarMenus || {};
+  if (!isAdmin) {
+    menus.move = false;
+    menus.del = false;
+  }
 
   const allowedStudents = (state.data.students || []).filter((s) => allowedClasses.includes(s.kelas));
   const filtered = allowedStudents.filter((s) => {
@@ -123,10 +146,16 @@ export function renderStudentsPage() {
         <div class="flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-2 py-0.5">
           <div class="min-w-0">
             <h2 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">Data Murid &amp; Kartu TOKEN Ujian</h2>
-            <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5">Kelola biodata murid, NISN/NIS, foto, TOKEN ujian, pindah kelas, hapus data, &amp; cetak kartu.</p>
+            <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5">${
+              isAdmin
+                ? "Kelola biodata murid, NISN/NIS, foto, TOKEN ujian, pindah kelas, hapus data, &amp; cetak kartu."
+                : "Kelola biodata murid, NISN/NIS, foto, TOKEN ujian, &amp; cetak kartu."
+            }</p>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
-            <!-- 1. Pindahkan Murid ▾ -->
+            ${
+              isAdmin
+                ? `<!-- 1. Pindahkan Murid ▾ (Khusus Admin) -->
             <div class="relative">
               <button type="button" id="btn-stu-move-menu" class="${btnCompactBase} bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/90 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-200 dark:border-indigo-800">
                 <i data-lucide="arrow-right-left" class="w-3.5 h-3.5"></i>
@@ -149,7 +178,7 @@ export function renderStudentsPage() {
               }
             </div>
 
-            <!-- 2. Hapus Data Murid ▾ -->
+            <!-- 2. Hapus Data Murid ▾ (Khusus Admin) -->
             <div class="relative">
               <button type="button" id="btn-stu-delete-menu" class="${btnCompactBase} bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/90 dark:bg-rose-950/60 dark:hover:bg-rose-900/70 dark:text-rose-200 dark:border-rose-800">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
@@ -167,18 +196,16 @@ export function renderStudentsPage() {
                         <i data-lucide="layers" class="w-3.5 h-3.5 text-rose-600"></i>
                         <span>Hapus Per Kelas</span>
                       </button>
-                      ${
-                        isAdmin
-                          ? `<button type="button" data-open-bulk-del-tab="all" class="w-full text-left px-3 py-2 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 border-t border-slate-100 dark:border-slate-700 flex items-center gap-2">
-                              <i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-rose-600"></i>
-                              <span>Hapus Semua Data Murid</span>
-                            </button>`
-                          : ""
-                      }
+                      <button type="button" data-open-bulk-del-tab="all" class="w-full text-left px-3 py-2 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 border-t border-slate-100 dark:border-slate-700 flex items-center gap-2">
+                        <i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-rose-600"></i>
+                        <span>Hapus Semua Data Murid</span>
+                      </button>
                     </div>`
                   : ""
               }
-            </div>
+            </div>`
+                : ""
+            }
 
             <!-- 3. Reset Token Kelas -->
             <button type="button" id="btn-reset-token-class" class="${btnCompactBase} bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-900/70 dark:text-amber-200 dark:border-amber-800">
@@ -523,10 +550,15 @@ export function renderStudentModals() {
   ensureStudentUiModals();
   const allowedStudentsAll = (state.data.students || []).filter((s) => allowedClasses.includes(s.kelas));
   const classCountMap = getStudentClassCountMap(allowedStudentsAll);
-  const isAdmin = isAdminUser(state.session?.profile);
+  const isAdmin = isStudentAdminAuthorized(state.session?.profile);
 
-  // Modal: Pindahkan Murid ke Kelas (2 Tab)
-  if (state.modals.moveStudentsModal?.open) {
+  if (!isAdmin) {
+    state.modals.moveStudentsModal.open = false;
+    state.modals.bulkDeleteStudentsModal.open = false;
+  }
+
+  // Modal: Pindahkan Murid ke Kelas (2 Tab, Khusus Admin)
+  if (isAdmin && state.modals.moveStudentsModal?.open) {
     const mm = state.modals.moveStudentsModal;
     const isClassTab = mm.tab !== "name";
     const sourceKelas = mm.sourceKelas && allowedClasses.includes(mm.sourceKelas) ? mm.sourceKelas : allowedClasses[0] || "";
@@ -705,8 +737,8 @@ export function renderStudentModals() {
     `;
   }
 
-  // Modal: Hapus Data Murid (3 Tab + Safeguards)
-  if (state.modals.bulkDeleteStudentsModal?.open) {
+  // Modal: Hapus Data Murid (3 Tab + Safeguards, Khusus Admin)
+  if (isAdmin && state.modals.bulkDeleteStudentsModal?.open) {
     const dm = state.modals.bulkDeleteStudentsModal;
     const activeTab = dm.tab === "all" && isAdmin ? "all" : dm.tab === "class" ? "class" : "name";
     const selectedSet = new Set((dm.selectedIds || []).map(String));
@@ -1315,6 +1347,7 @@ export function bindStudentsEvents() {
   const menus = state.modals.studentToolbarMenus;
   document.getElementById("btn-stu-move-menu")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (!assertAdminStudentManagement()) return;
     menus.move = !menus.move;
     menus.del = false;
     menus.print = false;
@@ -1322,6 +1355,7 @@ export function bindStudentsEvents() {
   });
   document.getElementById("btn-stu-delete-menu")?.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (!assertAdminStudentManagement()) return;
     menus.del = !menus.del;
     menus.move = false;
     menus.print = false;
@@ -1335,9 +1369,10 @@ export function bindStudentsEvents() {
     triggerRender();
   });
 
-  // Open Move Modal from dropdown
+  // Open Move Modal from dropdown (Khusus Admin)
   document.querySelectorAll("[data-open-move-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!assertAdminStudentManagement()) return;
       const tab = btn.getAttribute("data-open-move-tab") === "name" ? "name" : "class";
       const allowedClasses = getAllowedClasses();
       const curCls = state.filters.studentClass && state.filters.studentClass !== "ALL" ? state.filters.studentClass : allowedClasses[0] || "";
@@ -1362,11 +1397,12 @@ export function bindStudentsEvents() {
     });
   });
 
-  // Open Bulk Delete Modal from dropdown
+  // Open Bulk Delete Modal from dropdown (Khusus Admin)
   document.querySelectorAll("[data-open-bulk-del-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!assertAdminStudentManagement()) return;
       const reqTab = btn.getAttribute("data-open-bulk-del-tab");
-      const isAdmin = isAdminUser(state.session?.profile);
+      const isAdmin = isStudentAdminAuthorized(state.session?.profile);
       const tab = reqTab === "all" && isAdmin ? "all" : reqTab === "class" ? "class" : "name";
       const allowedClasses = getAllowedClasses();
       const curCls = state.filters.studentClass && state.filters.studentClass !== "ALL" ? state.filters.studentClass : allowedClasses[0] || "";
@@ -1398,6 +1434,7 @@ export function bindStudentsEvents() {
 
   document.querySelectorAll("[data-move-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!assertAdminStudentManagement()) return;
       const mm = state.modals.moveStudentsModal;
       const nextTab = btn.getAttribute("data-move-tab") === "name" ? "name" : "class";
       mm.tab = nextTab;
@@ -1479,6 +1516,7 @@ export function bindStudentsEvents() {
   });
 
   document.getElementById("btn-confirm-move-students")?.addEventListener("click", async () => {
+    if (!assertAdminStudentManagement()) return;
     const mm = state.modals.moveStudentsModal;
     const supabaseClient = getSupabaseClient();
     if (!mm?.open || !supabaseClient || mm.busy) return;
@@ -1575,9 +1613,10 @@ export function bindStudentsEvents() {
 
   document.querySelectorAll("[data-bulk-del-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!assertAdminStudentManagement()) return;
       const dm = state.modals.bulkDeleteStudentsModal;
       const reqTab = btn.getAttribute("data-bulk-del-tab");
-      const isAdmin = isAdminUser(state.session?.profile);
+      const isAdmin = isStudentAdminAuthorized(state.session?.profile);
       dm.tab = reqTab === "all" && isAdmin ? "all" : reqTab === "class" ? "class" : "name";
       dm.lastReport = null;
       triggerRender();
@@ -1661,6 +1700,7 @@ export function bindStudentsEvents() {
   });
 
   document.getElementById("btn-del-download-backup")?.addEventListener("click", async () => {
+    if (!assertAdminStudentManagement()) return;
     try {
       const ts = formatBackupTimestampForFilename(new Date());
       if (isAdminUser(state.session?.profile)) {
@@ -1687,11 +1727,12 @@ export function bindStudentsEvents() {
   });
 
   document.getElementById("btn-confirm-bulk-delete")?.addEventListener("click", async () => {
+    if (!assertAdminStudentManagement()) return;
     const dm = state.modals.bulkDeleteStudentsModal;
     const supabaseClient = getSupabaseClient();
     if (!dm?.open || !supabaseClient || dm.busy) return;
 
-    const isAdmin = isAdminUser(state.session?.profile);
+    const isAdmin = isStudentAdminAuthorized(state.session?.profile);
     const allowedClasses = getAllowedClasses();
     const activeTab = dm.tab === "all" && isAdmin ? "all" : dm.tab === "class" ? "class" : "name";
 
