@@ -111,6 +111,15 @@ body {
   background-color: #f8fafc;
 }
 
+.sapa-table-compact th {
+  padding: 0.55rem 0.625rem;
+  font-size: 0.7rem;
+}
+
+.sapa-table-compact td {
+  padding: 0.5rem 0.625rem;
+}
+
 .sapa-tabular {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -650,6 +659,16 @@ body.sapa-dark .sapa-table td {
 
 body.sapa-dark .sapa-table tbody tr:hover {
   background-color: #222f46 !important;
+}
+
+body.sapa-dark .sapa-stu-dropdown {
+  background-color: #1e293b !important;
+  border-color: #334155 !important;
+  color: #e2e8f0 !important;
+}
+
+body.sapa-dark .sapa-stu-dropdown button:hover {
+  background-color: #273549 !important;
 }
 
 /* Dokumen cetak tetap selalu putih bersih */
