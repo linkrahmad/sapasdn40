@@ -4,7 +4,7 @@ import { state, triggerRender } from "../state/store.js";
 import { showToast, getTeacherExtraProfile } from "../utils/formatters.js";
 import { fetchAllData, startAutoSync, stopAutoSync } from "./dataService.js";
 import { loadUserPrintIdentityFromStorageOrProfile } from "./printIdentityService.js";
-import { isAdminUser, isStudentActive } from "../utils/permissions.js";
+import { isAdminUser, isKepalaSekolah, isStudentActive } from "../utils/permissions.js";
 import { applyInitialRouteFromLocation, syncBrowserUrl, MENU_ROUTE_PATHS } from "../router/navigation.js";
 
 let heartbeatIntervalId = null;
@@ -268,11 +268,12 @@ export async function handleStaffLogin(identifierInput, passwordInput) {
     }
 
     const safeMatched = sanitizeProfile(matched);
+    const defaultMenu = isKepalaSekolah(safeMatched) ? "administrations" : "dashboard";
     state.session = { role: "staff", profile: safeMatched };
-    state.activeMenu = "dashboard";
+    state.activeMenu = defaultMenu;
     state.settings.printIdentity = loadUserPrintIdentityFromStorageOrProfile(safeMatched);
     localStorage.setItem(storageKey("staff_session_v1"), JSON.stringify(safeMatched));
-    syncBrowserUrl(MENU_ROUTE_PATHS.dashboard);
+    syncBrowserUrl(MENU_ROUTE_PATHS[defaultMenu] || MENU_ROUTE_PATHS.dashboard);
     startStaffPresence(safeMatched);
     startAutoSync();
     await fetchAllData(false);

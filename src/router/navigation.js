@@ -1,5 +1,6 @@
 import { state, triggerRender } from "../state/store.js";
-import { isAdminUser } from "../utils/permissions.js";
+import { isAdminUser, isKepalaSekolah } from "../utils/permissions.js";
+import { showToast } from "../utils/formatters.js";
 
 /**
  * Peta Clean URL untuk setiap menu & submenu SAPA (History API, tanpa #).
@@ -151,6 +152,7 @@ export function applyInitialRouteFromLocation() {
   }
 
   const navItems = getNavItemsForProfile(state.session.profile);
+  const kepsek = isKepalaSekolah(state.session.profile);
   if (route.type === "staff" && isMenuAllowedForNav(navItems, route.menuId)) {
     state.activeMenu = route.menuId;
     if (route.menuId.startsWith("asm_")) {
@@ -158,8 +160,12 @@ export function applyInitialRouteFromLocation() {
     }
     syncBrowserUrl(getPathForMenu(route.menuId), { replace: true });
   } else {
-    state.activeMenu = "dashboard";
-    syncBrowserUrl(MENU_ROUTE_PATHS.dashboard, { replace: true });
+    const fallbackMenu = kepsek ? "administrations" : "dashboard";
+    if (kepsek && route.type === "staff" && route.menuId !== "administrations") {
+      showToast("Akses khusus untuk menu Administrasi Guru.", "warning");
+    }
+    state.activeMenu = fallbackMenu;
+    syncBrowserUrl(getPathForMenu(fallbackMenu), { replace: true });
   }
   syncDocumentTitle();
 }
@@ -184,6 +190,7 @@ export function handlePopStateNavigation() {
   }
 
   const navItems = getNavItemsForProfile(state.session.profile);
+  const kepsek = isKepalaSekolah(state.session.profile);
   if (route.type === "staff" && isMenuAllowedForNav(navItems, route.menuId)) {
     state.activeMenu = route.menuId;
     if (route.menuId.startsWith("asm_")) {
@@ -191,8 +198,12 @@ export function handlePopStateNavigation() {
     }
     syncBrowserUrl(getPathForMenu(route.menuId), { replace: true });
   } else {
-    state.activeMenu = "dashboard";
-    syncBrowserUrl(MENU_ROUTE_PATHS.dashboard, { replace: true });
+    const fallbackMenu = kepsek ? "administrations" : "dashboard";
+    if (kepsek && route.type === "staff" && route.menuId !== "administrations") {
+      showToast("Akses khusus untuk menu Administrasi Guru.", "warning");
+    }
+    state.activeMenu = fallbackMenu;
+    syncBrowserUrl(getPathForMenu(fallbackMenu), { replace: true });
   }
   state.mobileSidebarOpen = false;
   state.mobileMoreOpen = false;
@@ -208,6 +219,11 @@ export function handlePopStateNavigation() {
  * - Sistem & Pengaturan: Pengaturan (3 submenu), Backup dan Restore (2 submenu, Admin), Tentang SAPA
  */
 export function getNavItemsForProfile(profile) {
+  if (isKepalaSekolah(profile)) {
+    return [
+      { id: "administrations", group: "Supervisi & Administrasi", label: "Administrasi Guru", shortLabel: "Adm. Guru", icon: "folder-kanban", primaryMobile: true }
+    ];
+  }
   const admin = isAdminUser(profile);
   return [
     { id: "dashboard", group: "Utama", label: "Dashboard SAPA", shortLabel: "Dashboard", icon: "layout-dashboard", primaryMobile: true },
@@ -309,7 +325,12 @@ export function navigateTo(menuId, { replace = false, keepCollapsed = false } = 
   if (state.session?.role === "staff") {
     const navItems = getNavItemsForProfile(state.session.profile);
     if (!isMenuAllowedForNav(navItems, targetId)) {
-      targetId = "dashboard";
+      if (isKepalaSekolah(state.session.profile)) {
+        showToast("Akses khusus untuk menu Administrasi Guru.", "warning");
+        targetId = "administrations";
+      } else {
+        targetId = "dashboard";
+      }
     }
   }
 

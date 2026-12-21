@@ -1,11 +1,24 @@
 import { JENIS_GURU_OPTIONS, SUBJECT_OPTIONS, SESSION_TIMEOUT_SECONDS, FORCE_LOGOUT_PREFIX, storageKey } from "../lib/config.js";
 import { state } from "../state/store.js";
 
-export function isAdminUser(profile) {
+export function isKepalaSekolah(profile) {
   if (!profile) return false;
   const role = String(profile.role || "").trim().toLowerCase();
   const jenis = String(profile.jenis_guru || "").trim().toLowerCase();
+  if (role === "admin" || role === "administrator" || role === "superadmin") return false;
+  return role === "kepala_sekolah" || role === "kepsek" || jenis === "kepala sekolah" || jenis.includes("kepala sekolah");
+}
+
+export function isAdminUser(profile) {
+  if (!profile) return false;
+  if (isKepalaSekolah(profile)) return false;
+  const role = String(profile.role || "").trim().toLowerCase();
+  const jenis = String(profile.jenis_guru || "").trim().toLowerCase();
   return role === "admin" || role === "administrator" || role === "superadmin" || jenis.includes("admin");
+}
+
+export function canVerifyAdminDocs(profile) {
+  return isAdminUser(profile) || isKepalaSekolah(profile);
 }
 
 export function getInactiveIdSet(storageKey) {

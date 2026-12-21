@@ -1,5 +1,7 @@
 import { registerDynamicServiceWorker } from "./lib/supabase.js";
 import { state, setRenderCallback } from "./state/store.js";
+import { isKepalaSekolah } from "./utils/permissions.js";
+import { showToast } from "./utils/formatters.js";
 import { restoreSavedSession } from "./services/authService.js";
 import {
   getNavItemsForProfile,
@@ -56,7 +58,10 @@ function renderApp() {
     const prof = state.session.profile;
     const navItems = getNavItemsForProfile(prof);
     if (!isMenuAllowedForNav(navItems, state.activeMenu)) {
-      state.activeMenu = "dashboard";
+      state.activeMenu = isKepalaSekolah(prof) ? "administrations" : "dashboard";
+      if (isKepalaSekolah(prof)) {
+        showToast("Akses khusus untuk menu Administrasi Guru.", "warning");
+      }
     }
     const { parent: activeParent, child: activeChild } = resolveActiveNavInfo(navItems, state.activeMenu);
     const routeId = activeChild ? activeChild.id : activeParent.id;

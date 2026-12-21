@@ -2,7 +2,7 @@ import { storageKey } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, showToast, getProfileInitials, getTeacherExtraProfile, saveTeacherExtraProfile } from "../utils/formatters.js";
-import { isAdminUser, getTeacherRoleChoices, getMasterSubjectNames } from "../utils/permissions.js";
+import { isAdminUser, isKepalaSekolah, getTeacherRoleChoices, getMasterSubjectNames } from "../utils/permissions.js";
 import { fetchAllData } from "../services/dataService.js";
 import { uploadImageToStorage } from "../services/imageService.js";
 import { startStaffPresence } from "../services/authService.js";
@@ -101,9 +101,13 @@ export function renderTeachersPage() {
                           </td>
                           <td class="text-xs font-mono">${escapeHtml(t.email)}</td>
                           <td>
-                            <div class="text-xs font-semibold text-slate-800">${escapeHtml(t.jenis_guru || "GURU KELAS")}</div>
                             ${
-                              mapelList.length > 0
+                              isKepalaSekolah(t)
+                                ? `<span class="sapa-badge-nowrap px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-200 dark:border-purple-800 text-[11px] font-bold">Kepala Sekolah</span>`
+                                : `<div class="text-xs font-semibold text-slate-800">${escapeHtml(t.jenis_guru || "GURU KELAS")}</div>`
+                            }
+                            ${
+                              !isKepalaSekolah(t) && mapelList.length > 0
                                 ? `<div class="text-[11px] text-blue-700 mt-0.5">${escapeHtml(mapelList.join(", "))}</div>`
                                 : ""
                             }
@@ -138,6 +142,7 @@ export function renderTeacherModals() {
     const allClasses = state.data.classes.map((c) => c.nama_kelas).filter(Boolean);
     const subjectNames = getMasterSubjectNames().filter((s) => s !== "LAINNYA (ISI MANUAL)");
     const isGuruKelas = String(tm.jenisGuru || "").toUpperCase() === "GURU KELAS";
+    const isKepsekRole = String(tm.accountRole || "guru") === "kepala_sekolah";
     const isSelfOnly = Boolean(tm.selfEditOnly);
     const previewInitials = getProfileInitials(tm.nama || "GR");
 
@@ -216,16 +221,33 @@ export function renderTeacherModals() {
             ${
               isSelfOnly
                 ? ""
-                : `<div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">Jenis Guru</label>
-                    <select id="input-teacher-jenis" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
-                      ${roleChoices.map((r) => `<option value="${escapeHtml(r)}" ${tm.jenisGuru === r ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
-                    </select>
+                : `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="block text-xs font-bold text-slate-700 mb-1">Role Akun</label>
+                      <select id="input-teacher-role" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                        <option value="guru" ${!isKepsekRole ? "selected" : ""}>Guru</option>
+                        <option value="kepala_sekolah" ${isKepsekRole ? "selected" : ""}>Kepala Sekolah</option>
+                      </select>
+                    </div>
+                    ${
+                      isKepsekRole
+                        ? `<div class="flex items-end pb-1">
+                            <span class="text-[11px] text-purple-700 bg-purple-50 border border-purple-200 rounded-xl px-3 py-2 font-semibold w-full">
+                              Akses khusus supervisi &amp; verifikasi Administrasi Guru (Kelas &amp; Mapel opsional).
+                            </span>
+                          </div>`
+                        : `<div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Jenis Guru</label>
+                            <select id="input-teacher-jenis" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                              ${roleChoices.map((r) => `<option value="${escapeHtml(r)}" ${tm.jenisGuru === r ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
+                            </select>
+                          </div>`
+                    }
                   </div>`
             }
 
             ${
-              !isSelfOnly && tm.jenisGuru === "GURU MAPEL LAINNYA"
+              !isSelfOnly && !isKepsekRole && tm.jenisGuru === "GURU MAPEL LAINNYA"
                 ? `<div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Nama Jenis Guru Kustom</label>
                     <input type="text" id="input-teacher-custom-jenis" required value="${escapeHtml(tm.customJenisGuru)}" placeholder="Contoh: GURU SENI BUDAYA"
@@ -235,7 +257,7 @@ export function renderTeacherModals() {
             }
 
             ${
-              !isSelfOnly && isGuruKelas
+              !isSelfOnly && !isKepsekRole && isGuruKelas
                 ? `<div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Mata Pelajaran yang Diampu (Guru Kelas dapat pilih beberapa)</label>
                     <div class="max-h-36 overflow-y-auto p-2.5 rounded-xl border border-slate-200 bg-slate-50 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -256,7 +278,7 @@ export function renderTeacherModals() {
             }
 
             ${
-              isSelfOnly
+              isSelfOnly || isKepsekRole
                 ? ""
                 : `<div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Kelas Ampuhan (Kosongkan untuk akses Semua Kelas)</label>
@@ -360,6 +382,7 @@ export function openTeacherProfileModal(t, selfEditOnly = false) {
     nip: t.nip || "",
     password: "",
     status: t.status || "Aktif",
+    accountRole: isKepalaSekolah(t) ? "kepala_sekolah" : "guru",
     jenisGuru: isPreset ? t.jenis_guru : "GURU MAPEL LAINNYA",
     customJenisGuru: isPreset ? "" : t.jenis_guru || "",
     kelasAmpuhan: t.kelas_ampuhan ? String(t.kelas_ampuhan).split(",").map((s) => s.trim()).filter(Boolean) : [],
@@ -385,6 +408,7 @@ function syncTeacherModalDraftFromDom() {
   if (val("input-teacher-nip") !== undefined) tm.nip = val("input-teacher-nip");
   if (val("input-teacher-password") !== undefined) tm.password = val("input-teacher-password");
   if (val("input-teacher-status") !== undefined) tm.status = val("input-teacher-status");
+  if (val("input-teacher-role") !== undefined) tm.accountRole = val("input-teacher-role");
   if (val("input-teacher-jenis") !== undefined) tm.jenisGuru = val("input-teacher-jenis");
   if (val("input-teacher-custom-jenis") !== undefined) tm.customJenisGuru = val("input-teacher-custom-jenis");
   if (val("input-teacher-ttl") !== undefined) tm.ttl = val("input-teacher-ttl");
@@ -421,6 +445,7 @@ export function bindTeachersEvents() {
       nip: "",
       password: "",
       status: "Aktif",
+      accountRole: "guru",
       jenisGuru: "GURU KELAS",
       customJenisGuru: "",
       kelasAmpuhan: [],
@@ -487,6 +512,12 @@ export function bindTeachersEvents() {
     triggerRender();
   });
 
+  document.getElementById("input-teacher-role")?.addEventListener("change", (e) => {
+    syncTeacherModalDraftFromDom();
+    state.modals.teacherModal.accountRole = e.target.value === "kepala_sekolah" ? "kepala_sekolah" : "guru";
+    triggerRender();
+  });
+
   document.getElementById("input-teacher-jenis")?.addEventListener("change", (e) => {
     syncTeacherModalDraftFromDom();
     state.modals.teacherModal.jenisGuru = e.target.value;
@@ -522,21 +553,24 @@ export function bindTeachersEvents() {
         nip: document.getElementById("input-teacher-nip")?.value.trim() || null
       };
     } else {
+      const accountRole = document.getElementById("input-teacher-role")?.value === "kepala_sekolah" ? "kepala_sekolah" : "guru";
+      const isKepsek = accountRole === "kepala_sekolah";
       const jenisSel = document.getElementById("input-teacher-jenis")?.value || "GURU KELAS";
-      const finalJenis =
-        jenisSel === "GURU MAPEL LAINNYA"
+      const finalJenis = isKepsek
+        ? "KEPALA SEKOLAH"
+        : jenisSel === "GURU MAPEL LAINNYA"
           ? String(document.getElementById("input-teacher-custom-jenis")?.value || "GURU MAPEL").trim().toUpperCase()
           : jenisSel;
 
-      const selectedClasses = Array.from(document.querySelectorAll(".chk-teacher-kelas:checked")).map((c) => c.value);
-      const selectedMapel = Array.from(document.querySelectorAll(".chk-teacher-mapel:checked")).map((c) => c.value);
+      const selectedClasses = isKepsek ? [] : Array.from(document.querySelectorAll(".chk-teacher-kelas:checked")).map((c) => c.value);
+      const selectedMapel = isKepsek ? [] : Array.from(document.querySelectorAll(".chk-teacher-mapel:checked")).map((c) => c.value);
 
       payload = {
         nama_lengkap: document.getElementById("input-teacher-nama")?.value.trim(),
         email: document.getElementById("input-teacher-email")?.value.trim().toLowerCase(),
         nip: document.getElementById("input-teacher-nip")?.value.trim() || null,
         status: document.getElementById("input-teacher-status")?.value || "Aktif",
-        role: "guru",
+        role: accountRole,
         jenis_guru: finalJenis,
         kelas_ampuhan: selectedClasses.length > 0 ? selectedClasses.join(", ") : "Semua Kelas",
         mapel_ampuhan: selectedMapel

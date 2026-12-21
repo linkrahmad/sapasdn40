@@ -142,9 +142,13 @@ export const state = {
     kktpMapel: "",
 
     adminDocSearch: "",
+    adminDocTeacher: "ALL",
+    adminDocClass: "ALL",
+    adminDocMapel: "ALL",
     adminDocType: "ALL",
     adminDocStatus: "ALL",
-    adminDocClass: "ALL",
+    adminDocVerify: "ALL",
+    adminDocViewMode: "cards",
     portalMapel: "ALL",
     portalSemester: "ALL",
     portalJenis: "ALL"

@@ -67,9 +67,12 @@ const RESTORE_COLUMN_ALLOWLIST = {
     "max_image_size_mb", "nama_kepsek", "nip_kepsek", "kktp_per_kelas_json", "updated_at"
   ]),
   teacher_administrations: new Set([
-    "id", "teacher_id", "teacher_name", "judul", "jenis_dokumen", "mata_pelajaran",
+    "id", "teacher_id", "owner_guru_id", "teacher_name", "judul", "jenis_dokumen", "mata_pelajaran",
     "kelas", "semester", "tahun_pelajaran", "status", "is_verified", "verified_by",
-    "verified_at", "catatan", "file_url", "file_name", "created_at", "updated_at"
+    "verified_by_name", "verified_by_role", "verified_at", "verification_note", "revision_note",
+    "is_school_wide", "change_request_status", "change_request_note", "change_request_url",
+    "change_request_title", "change_request_at", "change_request_by", "change_request_decision_note",
+    "catatan", "file_url", "file_name", "created_at", "updated_at"
   ]),
   student_manual_scores: new Set([
     "id", "student_id", "kelas", "mata_pelajaran", "semester", "tahun_pelajaran",

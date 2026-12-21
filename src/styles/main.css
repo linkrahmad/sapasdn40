@@ -808,6 +808,73 @@ body.sapa-dark .sapa-portal-card-item {
   border-color: rgba(148, 163, 184, 0.22) !important;
 }
 
+/* Administrasi Guru: 10 Warna Jenis Dokumen (Light & Dark Mode) */
+.sapa-admdoc-card {
+  border-left-width: 4px;
+  transition: transform 180ms ease, box-shadow 180ms ease, background-color 220ms ease;
+}
+.sapa-admdoc-card:hover {
+  transform: translateY(-1px);
+}
+.sapa-admdoc-row {
+  border-left-width: 4px;
+}
+
+.sapa-doc-cp { border-left-color: #2563EB !important; }
+.sapa-doc-cp .sapa-doc-badge { background-color: #DBEAFE; color: #1E40AF; }
+body.sapa-dark .sapa-doc-cp { background-color: rgba(30, 58, 138, 0.30) !important; }
+body.sapa-dark .sapa-doc-cp .sapa-doc-badge { background-color: rgba(37, 99, 235, 0.28); color: #93C5FD; }
+
+.sapa-doc-tp { border-left-color: #0284C7 !important; }
+.sapa-doc-tp .sapa-doc-badge { background-color: #E0F2FE; color: #075985; }
+body.sapa-dark .sapa-doc-tp { background-color: rgba(12, 74, 110, 0.30) !important; }
+body.sapa-dark .sapa-doc-tp .sapa-doc-badge { background-color: rgba(2, 132, 199, 0.28); color: #7DD3FC; }
+
+.sapa-doc-atp { border-left-color: #4F46E5 !important; }
+.sapa-doc-atp .sapa-doc-badge { background-color: #E0E7FF; color: #3730A3; }
+body.sapa-dark .sapa-doc-atp { background-color: rgba(49, 46, 129, 0.30) !important; }
+body.sapa-dark .sapa-doc-atp .sapa-doc-badge { background-color: rgba(79, 70, 229, 0.28); color: #A5B4FC; }
+
+.sapa-doc-modul { border-left-color: #7C3AED !important; }
+.sapa-doc-modul .sapa-doc-badge { background-color: #EDE9FE; color: #5B21B6; }
+body.sapa-dark .sapa-doc-modul { background-color: rgba(76, 29, 149, 0.30) !important; }
+body.sapa-dark .sapa-doc-modul .sapa-doc-badge { background-color: rgba(124, 58, 237, 0.28); color: #C4B5FD; }
+
+.sapa-doc-prota { border-left-color: #0D9488 !important; }
+.sapa-doc-prota .sapa-doc-badge { background-color: #CCFBF1; color: #115E59; }
+body.sapa-dark .sapa-doc-prota { background-color: rgba(19, 78, 74, 0.30) !important; }
+body.sapa-dark .sapa-doc-prota .sapa-doc-badge { background-color: rgba(13, 148, 136, 0.28); color: #5EEAD4; }
+
+.sapa-doc-promes { border-left-color: #059669 !important; }
+.sapa-doc-promes .sapa-doc-badge { background-color: #D1FAE5; color: #065F46; }
+body.sapa-dark .sapa-doc-promes { background-color: rgba(6, 78, 59, 0.30) !important; }
+body.sapa-dark .sapa-doc-promes .sapa-doc-badge { background-color: rgba(5, 150, 105, 0.28); color: #6EE7B7; }
+
+.sapa-doc-jurnal { border-left-color: #D97706 !important; }
+.sapa-doc-jurnal .sapa-doc-badge { background-color: #FEF3C7; color: #92400E; }
+body.sapa-dark .sapa-doc-jurnal { background-color: rgba(120, 53, 15, 0.30) !important; }
+body.sapa-dark .sapa-doc-jurnal .sapa-doc-badge { background-color: rgba(217, 119, 6, 0.28); color: #FCD34D; }
+
+.sapa-doc-kisi { border-left-color: #DB2777 !important; }
+.sapa-doc-kisi .sapa-doc-badge { background-color: #FCE7F3; color: #9D174D; }
+body.sapa-dark .sapa-doc-kisi { background-color: rgba(131, 24, 67, 0.30) !important; }
+body.sapa-dark .sapa-doc-kisi .sapa-doc-badge { background-color: rgba(219, 39, 119, 0.28); color: #F9A8D4; }
+
+.sapa-doc-jadwal { border-left-color: #EA580C !important; }
+.sapa-doc-jadwal .sapa-doc-badge { background-color: #FFEDD5; color: #9A3412; }
+body.sapa-dark .sapa-doc-jadwal { background-color: rgba(124, 45, 18, 0.30) !important; }
+body.sapa-dark .sapa-doc-jadwal .sapa-doc-badge { background-color: rgba(234, 88, 12, 0.28); color: #FDBA74; }
+
+.sapa-doc-kalender { border-left-color: #DC2626 !important; }
+.sapa-doc-kalender .sapa-doc-badge { background-color: #FEE2E2; color: #991B1B; }
+body.sapa-dark .sapa-doc-kalender { background-color: rgba(127, 29, 29, 0.30) !important; }
+body.sapa-dark .sapa-doc-kalender .sapa-doc-badge { background-color: rgba(220, 38, 38, 0.28); color: #FCA5A5; }
+
+.sapa-doc-other { border-left-color: #64748B !important; }
+.sapa-doc-other .sapa-doc-badge { background-color: #F1F5F9; color: #334155; }
+body.sapa-dark .sapa-doc-other { background-color: rgba(51, 65, 85, 0.30) !important; }
+body.sapa-dark .sapa-doc-other .sapa-doc-badge { background-color: rgba(100, 116, 139, 0.28); color: #CBD5E1; }
+
 /* Dokumen cetak tetap selalu putih bersih */
 body.sapa-dark .doc-paper-sheet,
 body.sapa-dark .doc-paper-sheet * {
