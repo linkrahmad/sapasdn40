@@ -335,6 +335,10 @@ export function navigateTo(menuId, { replace = false, keepCollapsed = false } = 
   }
 
   state.activeMenu = targetId;
+  if (targetId !== "dashboard" && typeof window !== "undefined" && typeof window.__sapaGreetingCleanup === "function") {
+    window.__sapaGreetingCleanup();
+    window.__sapaGreetingCleanup = null;
+  }
   if (targetId.startsWith("asm_")) {
     state.filters.assessmentViewMode = "list";
   }

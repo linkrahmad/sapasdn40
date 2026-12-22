@@ -129,6 +129,7 @@ export function renderDashboardPage() {
               ${(() => {
                 const rawName = String(prof.nama_lengkap || "").trim();
                 const greetingName = admin ? (rawName || "Admin") : (rawName || "Pengguna");
+                const fullGreeting = `Selamat Datang, ${greetingName}`;
                 return `
                   <div class="sapa-greeting-row">
                     <div class="sapa-goo-badge" aria-hidden="true">
@@ -141,7 +142,14 @@ export function renderDashboardPage() {
                       </div>
                     </div>
                     <div class="sapa-greeting-wrap">
-                      <h1 id="sapa-hero-welcome-title" class="sapa-greeting-text">Selamat Datang, <span id="sapaGreetingName">${escapeHtml(greetingName)}</span></h1>
+                      <h1 class="sapa-greeting-text" id="sapaGreetingHeading" data-greeting-name="${escapeHtml(greetingName)}" aria-label="${escapeHtml(fullGreeting)}">
+                        <span class="sapa-typewriter-stack">
+                          <span class="sapa-typewriter-ghost" id="sapaGreetingGhost" aria-hidden="true">${escapeHtml(fullGreeting)}</span>
+                          <span class="sapa-typewriter-live" aria-hidden="true">
+                            <span id="sapaGreetingChars">${escapeHtml(fullGreeting)}</span><span class="sapa-typewriter-cursor" id="sapaGreetingCursor"></span>
+                          </span>
+                        </span>
+                      </h1>
                     </div>
                   </div>
                 `;
@@ -817,12 +825,123 @@ export function renderDashboardPage() {
   `;
 }
 
+function initSapaGreetingTypewriter(displayName) {
+  if (typeof window.__sapaGreetingCleanup === "function") {
+    window.__sapaGreetingCleanup();
+    window.__sapaGreetingCleanup = null;
+  }
+
+  const headingEl = document.getElementById("sapaGreetingHeading");
+  const ghostEl = document.getElementById("sapaGreetingGhost");
+  const charsEl = document.getElementById("sapaGreetingChars");
+  const cursorEl = document.getElementById("sapaGreetingCursor");
+
+  if (!headingEl || !ghostEl || !charsEl || !cursorEl) return;
+
+  const cleanName = String(displayName || "Pengguna").trim().replace(/\s+/g, " ") || "Pengguna";
+  const fullText = `Selamat Datang, ${cleanName}`;
+  const chars = Array.from(fullText);
+
+  headingEl.setAttribute("aria-label", fullText);
+  ghostEl.textContent = fullText;
+
+  const prefersReduced =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (prefersReduced) {
+    charsEl.textContent = fullText;
+    cursorEl.style.display = "none";
+    return;
+  }
+
+  cursorEl.style.display = "inline-block";
+  const TYPE_MS = 75;
+  const DELETE_MS = 38;
+  const HOLD_FULL_MS = 2400;
+  const HOLD_EMPTY_MS = 450;
+
+  let index = 0;
+  let phase = "typing";
+  let timerId = null;
+  let stopped = false;
+
+  const schedule = (fn, delay) => {
+    if (stopped) return;
+    if (timerId !== null) clearTimeout(timerId);
+    timerId = setTimeout(fn, delay);
+  };
+
+  const cleanup = () => {
+    stopped = true;
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+  };
+
+  const tick = () => {
+    if (stopped || !document.body.contains(charsEl)) {
+      cleanup();
+      return;
+    }
+    if (document.hidden) return;
+
+    if (phase === "typing") {
+      cursorEl.classList.add("is-typing");
+      index += 1;
+      charsEl.textContent = chars.slice(0, index).join("");
+      if (index < chars.length) {
+        schedule(tick, TYPE_MS);
+      } else {
+        phase = "deleting";
+        cursorEl.classList.remove("is-typing");
+        schedule(tick, HOLD_FULL_MS);
+      }
+    } else {
+      cursorEl.classList.add("is-typing");
+      index -= 1;
+      charsEl.textContent = chars.slice(0, Math.max(0, index)).join("");
+      if (index > 0) {
+        schedule(tick, DELETE_MS);
+      } else {
+        phase = "typing";
+        cursorEl.classList.remove("is-typing");
+        schedule(tick, HOLD_EMPTY_MS);
+      }
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    } else if (!stopped) {
+      schedule(tick, 200);
+    }
+  };
+
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.__sapaGreetingCleanup = cleanup;
+
+  charsEl.textContent = "";
+  cursorEl.classList.remove("is-typing");
+  schedule(tick, 250);
+}
+
 export function bindDashboardEvents() {
   const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
-  if (window.__sapaTypewriterTimerId) {
-    clearTimeout(window.__sapaTypewriterTimerId);
-    window.__sapaTypewriterTimerId = null;
+  const headingEl = document.getElementById("sapaGreetingHeading");
+  if (headingEl) {
+    const prof = state.session?.profile || {};
+    const admin = isAdminUser(prof);
+    const rawName = String(prof.nama_lengkap || "").trim();
+    const greetingName = headingEl.getAttribute("data-greeting-name") || (admin ? (rawName || "Admin") : (rawName || "Pengguna"));
+    initSapaGreetingTypewriter(greetingName);
   }
 
   const rings = document.querySelectorAll(".sapa-radial-ring[data-target-offset]");
