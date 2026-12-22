@@ -1428,3 +1428,267 @@ body.sapa-dark .sapa-rc-col-sik input {
     print-color-adjust: exact !important;
   }
 }
+
+/* ============================================================================
+   SAPA Paket Asesmen Card + Komponen "card ilkhoeri" (Scoped & GPU-Friendly)
+   Dipakai bersama di Bank Soal & Ujian (4 submenu) dan Portal Murid (CBT)
+   ============================================================================ */
+.sapa-pkt-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid color-mix(in srgb, var(--mk-accent, #2563EB) 28%, #e2e8f0);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.08);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  --mask-bg: #ffffff;
+}
+.sapa-pkt-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--mk-accent, #2563EB) 55%, #e2e8f0);
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--mk-accent, #2563EB) 32%, rgba(15, 23, 42, 0.16));
+}
+body.sapa-dark .sapa-pkt-card,
+.dark .sapa-pkt-card {
+  background: #212121 !important;
+  border-color: color-mix(in srgb, var(--mk-accent, #2563EB) 45%, #333333) !important;
+  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.55) !important;
+  --mask-bg: #212121;
+}
+
+.sapa-pkt-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: linear-gradient(135deg, var(--mk-badge-bg, #DBEAFE) 0%, #ffffff 95%);
+}
+body.sapa-dark .sapa-pkt-head,
+.dark .sapa-pkt-head {
+  background: linear-gradient(135deg, var(--mk-dark-badge-bg, #202A45) 0%, #212121 95%) !important;
+}
+
+.sapa-pkt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: var(--mk-badge-bg, #DBEAFE);
+  color: var(--mk-badge-fg, #1E40AF);
+  border: 1px solid color-mix(in srgb, var(--mk-accent, #2563EB) 26%, transparent);
+  max-width: 100%;
+  min-width: 0;
+}
+body.sapa-dark .sapa-pkt-badge,
+.dark .sapa-pkt-badge {
+  background: var(--mk-dark-badge-bg, #202A45) !important;
+  color: var(--mk-dark-badge-fg, #93C5FD) !important;
+  border-color: color-mix(in srgb, var(--mk-dark-badge-fg, #93C5FD) 30%, transparent) !important;
+}
+
+.sapa-pkt-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--mk-accent, #2563EB);
+  flex-shrink: 0;
+}
+body.sapa-dark .sapa-pkt-dot,
+.dark .sapa-pkt-dot {
+  background: var(--mk-dark-badge-fg, #93C5FD) !important;
+}
+
+.sapa-pkt-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1 1 auto;
+}
+
+.sapa-pkt-btn-primary {
+  background: var(--mk-btn-bg, #1D4ED8);
+  color: #ffffff !important;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+.sapa-pkt-btn-primary:hover {
+  filter: brightness(1.08);
+}
+body.sapa-dark .sapa-pkt-btn-primary,
+.dark .sapa-pkt-btn-primary {
+  background: var(--mk-btn-dark-bg, #2563EB) !important;
+  color: #ffffff !important;
+}
+
+.sapa-pkt-chip {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+}
+body.sapa-dark .sapa-pkt-chip,
+.dark .sapa-pkt-chip {
+  background: #2b2b2b !important;
+  border-color: #3f3f46 !important;
+  color: #e2e8f0 !important;
+}
+
+/* Komponen "card ilkhoeri" — Scoped & GPU-Friendly */
+.sapa-ilkhoeri-wrap {
+  position: relative;
+  overflow: hidden;
+  width: calc(var(--w-card) * 2);
+  height: calc(var(--h-card) / 1.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  --w-card: 28px;
+  --h-card: 37px;
+  --rotate-card: 15deg;
+  --insetX-card: 5px;
+  --t-card: calc(var(--insetX-card) * 1.25);
+  --pd: 2px;
+  --round: 6px;
+}
+.sapa-ilkhoeri-wrap--hero {
+  --w-card: 46px;
+  --h-card: 61px;
+  --insetX-card: 8.6px;
+  --pd: 2.5px;
+  --round: 9px;
+}
+.sapa-ilkhoeri-card {
+  position: absolute;
+  top: 0;
+  left: calc(var(--w-card) / 2);
+  width: var(--w-card);
+  height: var(--h-card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--round);
+  background: var(--ilk-bg);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.sapa-ilkhoeri-card:nth-child(1) {
+  z-index: 2;
+  --ilk-bg: var(--mk-grad-1);
+  transform: translate3d(0, 0, 0) rotate(0deg);
+}
+.sapa-ilkhoeri-card:nth-child(2) {
+  z-index: 1;
+  --ilk-bg: var(--mk-grad-2);
+  transform: translate3d(calc(var(--w-card) * 0.32), var(--t-card), 0) rotate(var(--rotate-card));
+}
+.sapa-ilkhoeri-card:nth-child(3) {
+  z-index: 1;
+  --ilk-bg: var(--mk-grad-3);
+  transform: translate3d(calc(var(--w-card) * -0.32), var(--t-card), 0) rotate(calc(var(--rotate-card) * -1));
+}
+.sapa-pkt-card:hover .sapa-ilkhoeri-card:nth-child(2) {
+  transform: translate3d(calc(var(--w-card) * 0.42), calc(var(--t-card) - 1px), 0) rotate(19deg);
+}
+.sapa-pkt-card:hover .sapa-ilkhoeri-card:nth-child(3) {
+  transform: translate3d(calc(var(--w-card) * -0.42), calc(var(--t-card) - 1px), 0) rotate(-19deg);
+}
+.sapa-ilkhoeri-content {
+  background-color: rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+  position: relative;
+  width: calc(100% - (var(--pd) * 2));
+  height: calc(100% - (var(--pd) * 2));
+  border-radius: calc(var(--round) - var(--pd));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sapa-ilkhoeri-content > span {
+  font-size: 10px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.95);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  user-select: none;
+}
+.sapa-ilkhoeri-wrap--hero .sapa-ilkhoeri-content > span {
+  font-size: 14px;
+}
+.sapa-ilkhoeri-wrap--hero .sapa-ilkhoeri-content > svg {
+  width: 20px;
+  height: 20px;
+}
+.sapa-ilkhoeri-wrap--mini .sapa-ilkhoeri-content > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Neon Dual-Line Divider (adaptasi .lines / .line ilkhoeri) */
+.sapa-ilkhoeri-lines {
+  position: absolute;
+  inset: auto 0 0;
+  width: 100%;
+  height: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 4;
+  pointer-events: none;
+}
+.sapa-ilkhoeri-line {
+  position: absolute;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sapa-ilkhoeri-line::before,
+.sapa-ilkhoeri-line::after {
+  content: "";
+  position: absolute;
+  background: linear-gradient(to right, transparent, var(--glow-color), transparent);
+  width: var(--w-line);
+  height: var(--h-line);
+  filter: var(--blur-line, none);
+}
+.sapa-ilkhoeri-line:nth-child(1)::before { --blur-line: blur(4px); --w-line: 100%; --h-line: 4px; --glow-color: var(--mk-glow-a); opacity: 0.55; }
+.sapa-ilkhoeri-line:nth-child(1)::after  { --w-line: 100%; --h-line: 1px; --glow-color: var(--mk-accent); }
+.sapa-ilkhoeri-line:nth-child(2)::before { --blur-line: blur(3px); --w-line: 55%;  --h-line: 3px; --glow-color: var(--mk-glow-b); opacity: 0.65; }
+.sapa-ilkhoeri-line:nth-child(2)::after  { --w-line: 55%;  --h-line: 1px; --glow-color: var(--mk-glow-b); }
+
+/* Rotasi penuh 9s khusus untuk varian --hero (1x per halaman) */
+.sapa-ilkhoeri-wrap--hero .sapa-ilkhoeri-card:nth-child(1) { animation: sapaIlkhoeriC1 9s cubic-bezier(0.75, 0, 0, 1.01) infinite; }
+.sapa-ilkhoeri-wrap--hero .sapa-ilkhoeri-card:nth-child(2) { animation: sapaIlkhoeriC2 9s cubic-bezier(0.75, 0, 0, 1.01) infinite; }
+.sapa-ilkhoeri-wrap--hero .sapa-ilkhoeri-card:nth-child(3) { animation: sapaIlkhoeriC3 9s cubic-bezier(0.75, 0, 0, 1.01) infinite; }
+
+@keyframes sapaIlkhoeriC1 {
+  0%, 99.99% { z-index: 2; transform: translate3d(0, 0, 0) rotate(0deg); }
+  33.33%     { z-index: 1; transform: translate3d(calc(var(--w-card) * -0.32), var(--t-card), 0) rotate(-15deg); }
+  66.66%     { z-index: 1; transform: translate3d(calc(var(--w-card) * 0.32), var(--t-card), 0) rotate(15deg); }
+}
+@keyframes sapaIlkhoeriC2 {
+  0%, 99.99% { z-index: 1; transform: translate3d(calc(var(--w-card) * 0.32), var(--t-card), 0) rotate(15deg); }
+  33.33%     { z-index: 2; transform: translate3d(0, 0, 0) rotate(0deg); }
+  66.66%     { z-index: 1; transform: translate3d(calc(var(--w-card) * -0.32), var(--t-card), 0) rotate(-15deg); }
+}
+@keyframes sapaIlkhoeriC3 {
+  0%, 99.99% { z-index: 1; transform: translate3d(calc(var(--w-card) * -0.32), var(--t-card), 0) rotate(-15deg); }
+  33.33%     { z-index: 1; transform: translate3d(calc(var(--w-card) * 0.32), var(--t-card), 0) rotate(15deg); }
+  66.66%     { z-index: 2; transform: translate3d(0, 0, 0) rotate(0deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sapa-ilkhoeri-card { animation: none !important; transition: none !important; }
+}

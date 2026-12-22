@@ -11,10 +11,10 @@ import {
   getAssessmentEffectiveStatus,
   getAssessmentSchedule,
   formatScheduleShortId,
-  getSubjectColorTheme,
   sanitizeRichHtml,
   sanitizeUrl
 } from "../utils/formatters.js";
+import { getSubjectCardTheme, renderIlkhoeriDeck, renderIlkhoeriLines } from "../utils/subjectCardTheme.js";
 import { computeAssessmentScore, parseStructuredOptions } from "../utils/scoring.js";
 import { fetchAllData } from "../services/dataService.js";
 import { logoutSession, forceStudentLogoutToLogin } from "../services/authService.js";
@@ -987,9 +987,9 @@ export function renderStudentPortalPage() {
     const isOngoing = status === "berlangsung";
     const timing = isOngoing ? resolveExamSessionTiming(stu.id, a, ses) : null;
     const eff = getAssessmentEffectiveStatus(a);
-    const subjTheme = getSubjectColorTheme(a.mata_pelajaran);
+    const cardTheme = getSubjectCardTheme(a.mata_pelajaran || a.mapel_id, subjectsMaster);
     const mapelInfo = normalizeMapelKey(a.mata_pelajaran, subjectsMaster);
-    const mapelShort = mapelInfo.code || a.mata_pelajaran || "-";
+    const mapelShort = cardTheme.code || mapelInfo.code || a.mata_pelajaran || "-";
     const semText = normalizeSemester(a.semester) === "GENAP" ? "Genap" : "Ganjil";
     const isScheduledLocked = status !== "selesai" && eff.state === "scheduled";
     const isScheduleExpired = status !== "selesai" && eff.state === "expired";
@@ -1014,77 +1014,84 @@ export function renderStudentPortalPage() {
             <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
             <span>Berlangsung</span>
           </span>`
-        : `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-white/80 text-slate-700 border border-slate-200/80 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700 text-[10px] font-bold">Aktif</span>`;
+        : `<span class="sapa-badge-nowrap px-2 py-0.5 rounded-md bg-white/90 text-slate-700 border border-slate-200/80 dark:bg-zinc-800 dark:text-slate-200 dark:border-zinc-700 text-[10px] font-bold">Aktif</span>`;
 
     return `
-      <div class="sapa-portal-card-item bg-white/95 p-3.5 rounded-xl border border-slate-200/90 ${
+      <div class="sapa-portal-card-item sapa-pkt-card ${
         isOngoing && !isScheduleExpired
           ? "ring-2 ring-amber-400/70"
           : status === "selesai"
           ? "opacity-90"
           : ""
-      } flex flex-col justify-between gap-3 shadow-2xs hover:shadow-md transition"
+      }"
+        style="${escapeHtml(cardTheme.cssVars)}"
         ${isScheduledLocked && eff.startMs ? `data-portal-open-at="${eff.startMs}"` : ""}
         ${status !== "selesai" && status !== "terkunci_pelanggaran" && !isScheduleExpired && eff.endMs ? `data-portal-close-at="${eff.endMs}"` : ""}>
-        <div class="space-y-2">
-          <div class="flex items-start justify-between gap-1.5">
-            <span class="${subjTheme.badgeCls} inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-extrabold tracking-wide" title="${escapeHtml(a.mata_pelajaran)}">
-              <span class="${subjTheme.dotCls} w-1.5 h-1.5 rounded-full shrink-0"></span>
+        <div class="sapa-pkt-head">
+          <div class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+            <span class="sapa-pkt-badge" title="${escapeHtml(a.mata_pelajaran)}">
+              <span class="sapa-pkt-dot"></span>
               <span>${escapeHtml(mapelShort)}</span>
             </span>
             ${statusBadge}
           </div>
+          ${renderIlkhoeriDeck({ theme: cardTheme, variant: "mini" })}
+          ${renderIlkhoeriLines()}
+        </div>
 
-          <h4 class="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">${escapeHtml(a.judul)}</h4>
+        <div class="sapa-pkt-body">
+          <div class="space-y-2">
+            <h4 class="text-sm font-extrabold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2">${escapeHtml(a.judul)}</h4>
 
-          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
-            <span>${qCount} Soal</span>
-            <span>&bull;</span>
-            <span>${a.durasi || 60} Menit</span>
-            <span>&bull;</span>
-            <span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-semibold">${escapeHtml(semText)}</span>
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+              <span>${qCount} Soal</span>
+              <span>&bull;</span>
+              <span>${a.durasi || 60} Menit</span>
+              <span>&bull;</span>
+              <span class="sapa-pkt-chip px-1.5 py-0.2 rounded text-[10px] font-semibold">${escapeHtml(semText)}</span>
+            </div>
+
+            ${
+              eff.hasSchedule
+                ? `<div class="sapa-pkt-chip px-2.5 py-1.5 rounded-lg text-[10px] space-y-0.5">
+                    ${eff.startIso ? `<div>Buka: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
+                    ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
+                  </div>`
+                : ""
+            }
+
+            ${
+              isOngoing && timing
+                ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-100/85 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-[11px] font-extrabold inline-flex items-center gap-1.5 w-full">
+                    <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
+                    <span data-portal-timer-asm="${a.id}" data-end-ms="${timing.endMs}" data-ses-id="${ses.id}" class="sapa-tabular">
+                      Sisa Waktu: ${formatDurationClock(timing.remainingSeconds)}
+                    </span>
+                  </div>`
+                : ""
+            }
           </div>
 
           ${
-            eff.hasSchedule
-              ? `<div class="sapa-subj-chip px-2.5 py-1.5 rounded-lg border border-blue-200/70 text-[10px] text-blue-900 dark:text-blue-200 space-y-0.5">
-                  ${eff.startIso ? `<div>Buka: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
-                  ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
-                </div>`
-              : ""
-          }
-
-          ${
-            isOngoing && timing
-              ? `<div class="px-2.5 py-1.5 rounded-lg bg-amber-100/85 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-[11px] font-extrabold inline-flex items-center gap-1.5 w-full">
-                  <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0"></span>
-                  <span data-portal-timer-asm="${a.id}" data-end-ms="${timing.endMs}" data-ses-id="${ses.id}" class="sapa-tabular">
-                    Sisa Waktu: ${formatDurationClock(timing.remainingSeconds)}
-                  </span>
-                </div>`
-              : ""
+            status === "selesai"
+              ? `<div class="py-2 px-3 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-[11px] font-bold text-center border border-emerald-200 dark:border-emerald-800">✓ Selesai Dikerjakan</div>`
+              : status === "terkunci_pelanggaran"
+              ? `<div class="py-2 px-3 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 text-[11px] font-bold text-center border border-rose-200 dark:border-rose-800">Terkunci Pengawas</div>`
+              : isScheduleExpired
+              ? `<div class="py-2 px-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[11px] font-bold text-center border border-rose-200 dark:border-rose-800">Asesmen Sudah Ditutup</div>`
+              : isScheduledLocked
+              ? `<button type="button" disabled class="w-full py-2 px-3 rounded-xl bg-blue-100/80 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 text-[11px] font-bold text-center border border-blue-200 dark:border-blue-800 cursor-not-allowed">Belum Dibuka (Terjadwal)</button>`
+              : `<button type="button" data-student-start-exam="${a.id}" data-is-resume="${isOngoing ? "1" : "0"}"
+                  class="w-full py-2 px-3 rounded-xl ${
+                    isOngoing
+                      ? "bg-amber-500 hover:bg-amber-600 text-white"
+                      : "sapa-pkt-btn-primary"
+                  } text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer">
+                  <i data-lucide="${isOngoing ? "play-circle" : "arrow-right-circle"}" class="w-3.5 h-3.5"></i>
+                  <span>${isOngoing ? "Lanjutkan Ujian" : "Mulai Ujian"}</span>
+                </button>`
           }
         </div>
-
-        ${
-          status === "selesai"
-            ? `<div class="py-2 px-3 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-[11px] font-bold text-center border border-emerald-200 dark:border-emerald-800">✓ Selesai Dikerjakan</div>`
-            : status === "terkunci_pelanggaran"
-            ? `<div class="py-2 px-3 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 text-[11px] font-bold text-center border border-rose-200 dark:border-rose-800">Terkunci Pengawas</div>`
-            : isScheduleExpired
-            ? `<div class="py-2 px-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[11px] font-bold text-center border border-rose-200 dark:border-rose-800">Asesmen Sudah Ditutup</div>`
-            : isScheduledLocked
-            ? `<button type="button" disabled class="w-full py-2 px-3 rounded-xl bg-blue-100/80 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 text-[11px] font-bold text-center border border-blue-200 dark:border-blue-800 cursor-not-allowed">Belum Dibuka (Terjadwal)</button>`
-            : `<button type="button" data-student-start-exam="${a.id}" data-is-resume="${isOngoing ? "1" : "0"}"
-                class="w-full py-2 px-3 rounded-xl ${
-                  isOngoing
-                    ? "bg-amber-500 hover:bg-amber-600 text-white"
-                    : btnPrimaryCls
-                } text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer">
-                <i data-lucide="${isOngoing ? "play-circle" : "arrow-right-circle"}" class="w-3.5 h-3.5"></i>
-                <span>${isOngoing ? "Lanjutkan Ujian" : "Mulai Ujian"}</span>
-              </button>`
-        }
       </div>
     `;
   };

@@ -254,7 +254,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 
   <!-- Styles Utama -->
-  <link rel="stylesheet" href="/src/styles/main.css?v=20261221a" />
+  <link rel="stylesheet" href="/src/styles/main.css?v=20261222a" />
 </head>
 <body class="sapa-fullpage-active bg-slate-100 text-slate-900 antialiased">
   <script>
@@ -468,6 +468,20 @@
       <div class="sapa-splash-footer-line"></div>
     </div>
   </div>
+
+  <!-- SVG Defs tunggal untuk komponen dekorasi card ilkhoeri -->
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;">
+    <defs>
+      <linearGradient id="sapa-ilkhoeri-grad-full" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+        <stop offset="100%" stop-color="#e2e8f0" stop-opacity="0.72" />
+      </linearGradient>
+      <linearGradient id="sapa-ilkhoeri-grad-half" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9" />
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0.35" />
+      </linearGradient>
+    </defs>
+  </svg>
 
   <div id="sapa-root"></div>
   <div id="sapa-print-area"></div>

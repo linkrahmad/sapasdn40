@@ -10,11 +10,11 @@ import {
   saveLocalAssessmentSchedule,
   toLocalDateTimeInputValue,
   formatScheduleShortId,
-  getSubjectColorTheme,
   matchesSemesterFilter,
   sanitizeRichHtml,
   sanitizeUrl
 } from "../utils/formatters.js";
+import { getSubjectCardTheme, renderIlkhoeriDeck, renderIlkhoeriLines } from "../utils/subjectCardTheme.js";
 import { getAllowedClasses, getAllowedSubjects, getAllowedAssessmentsForStaff, getSubjectShortLabel } from "../utils/permissions.js";
 import { parseStructuredOptions } from "../utils/scoring.js";
 import { downloadQuestionTemplate, parseImportedQuestionsFile } from "../utils/questionImport.js";
@@ -154,9 +154,15 @@ function renderAssessmentPackageListPage() {
     <div class="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-5">
       <div class="sapa-sticky-inner space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-lg font-bold text-slate-900">Bank Soal &amp; Paket Asesmen</h2>
-            <p class="text-xs sm:text-sm text-slate-500">Buat, kelola, dan aktifkan paket asesmen beserta butir soalnya.</p>
+          <div class="flex items-center gap-3.5 min-w-0">
+            ${renderIlkhoeriDeck({
+              theme: getSubjectCardTheme(fMapel !== "ALL" ? fMapel : "PJOK", state.data.subjects || []),
+              variant: "hero"
+            })}
+            <div class="min-w-0">
+              <h2 class="text-lg font-bold text-slate-900">Bank Soal &amp; Paket Asesmen</h2>
+              <p class="text-xs sm:text-sm text-slate-500">Buat, kelola, dan aktifkan paket asesmen beserta butir soalnya.</p>
+            </div>
           </div>
           <button type="button" id="btn-open-add-assessment" class="min-h-[42px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shadow-xs">
             <i data-lucide="plus" class="w-4 h-4"></i>
@@ -201,15 +207,15 @@ function renderAssessmentPackageListPage() {
                 .map((a) => {
                   const qCount = state.data.questions.filter((q) => String(q.assessment_id) === String(a.id)).length;
                   const eff = getAssessmentEffectiveStatus(a);
-                  const subjTheme = getSubjectColorTheme(a.mata_pelajaran);
+                  const cardTheme = getSubjectCardTheme(a.mata_pelajaran || a.mapel_id, state.data.subjects || []);
                   const badgeCls =
                     eff.state === "active"
-                      ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                      ? "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800"
                       : eff.state === "scheduled"
-                      ? "bg-blue-100 text-blue-800 border-blue-200"
+                      ? "bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/70 dark:text-blue-300 dark:border-blue-800"
                       : eff.state === "expired"
-                      ? "bg-rose-100 text-rose-700 border-rose-200"
-                      : "bg-amber-50 text-amber-800 border-amber-200";
+                      ? "bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800"
+                      : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800";
                   const dotCls =
                     eff.state === "active"
                       ? "bg-emerald-500 animate-pulse"
@@ -219,59 +225,70 @@ function renderAssessmentPackageListPage() {
                       ? "bg-rose-500"
                       : "bg-amber-500";
                   return `
-                    <div class="${subjTheme.cardCls} rounded-2xl border ${
+                    <div class="sapa-pkt-card ${
                       eff.state === "active"
-                        ? "ring-1 ring-emerald-500/20"
+                        ? "ring-1 ring-emerald-500/25"
                         : eff.state === "scheduled"
-                        ? "ring-1 ring-blue-500/15"
+                        ? "ring-1 ring-blue-500/20"
                         : ""
-                    } p-5 flex flex-col justify-between gap-4 shadow-2xs hover:shadow-md transition">
-                      <div class="space-y-2.5">
-                        <div class="flex items-start justify-between gap-2">
-                          <span class="${subjTheme.badgeCls} inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold">
-                            <span class="${subjTheme.dotCls} w-1.5 h-1.5 rounded-full shrink-0"></span>
-                            <span>${escapeHtml(a.mata_pelajaran)}</span>
+                    }" style="${escapeHtml(cardTheme.cssVars)}">
+                      <div class="sapa-pkt-head">
+                        <div class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                          <span class="sapa-pkt-badge" title="${escapeHtml(a.mata_pelajaran)}">
+                            <span class="sapa-pkt-dot"></span>
+                            <span class="truncate">${escapeHtml(cardTheme.code)}</span>
                           </span>
                           <button type="button" data-toggle-asm-active="${a.id}" title="Klik untuk ubah status aktif/nonaktif"
-                            class="sapa-badge-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${badgeCls}">
+                            class="sapa-badge-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[10px] font-bold border ${badgeCls}">
                             <span class="w-1.5 h-1.5 rounded-full ${dotCls}"></span>
                             <span>${escapeHtml(eff.label)}</span>
                           </button>
                         </div>
-                        <h3 class="text-sm sm:text-base font-extrabold text-slate-900 leading-snug">${escapeHtml(a.judul)}</h3>
-                        <div class="text-xs text-slate-600 space-y-1">
-                          <div>Jenis: <strong class="text-slate-800">${escapeHtml(a.jenis_sumatif || "Sumatif")}</strong></div>
-                          <div>Kelas: <strong class="text-slate-800">${escapeHtml(a.kelas_target || "Semua Kelas")}</strong></div>
-                          <div>Semester ${escapeHtml(a.semester || "1")} &bull; ${escapeHtml(a.tahun_pelajaran || "2026/2027")}</div>
-                        </div>
-                        ${
-                          eff.hasSchedule
-                            ? `<div class="sapa-subj-chip px-2.5 py-1.5 rounded-xl border border-blue-200/70 text-[11px] text-blue-900 space-y-0.5">
-                                <div class="font-bold flex items-center gap-1.5">
-                                  <i data-lucide="calendar-clock" class="w-3.5 h-3.5 text-[#2563EB]"></i>
-                                  <span>Jadwal Otomatis:</span>
-                                </div>
-                                ${eff.startIso ? `<div>Mulai: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
-                                ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
-                              </div>`
-                            : ""
-                        }
-                        <div class="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold">
-                          <span class="sapa-subj-chip px-2.5 py-1 rounded-lg text-slate-700">${qCount} Butir Soal</span>
-                          <span class="sapa-subj-chip px-2.5 py-1 rounded-lg text-slate-700">${a.durasi || 60} Menit</span>
-                          <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/70">KKTP ${a.kktp || 75}</span>
-                        </div>
+                        ${renderIlkhoeriDeck({ theme: cardTheme, variant: "mini" })}
+                        ${renderIlkhoeriLines()}
                       </div>
-                      <div class="flex items-center gap-2 pt-2 border-t border-slate-900/10">
-                        <button type="button" data-open-asm-detail="${a.id}" class="flex-1 py-2 rounded-xl bg-[#0B192C] hover:bg-[#2563EB] text-white text-xs font-bold transition">
-                          Kelola Soal
-                        </button>
-                        <button type="button" data-edit-asm="${a.id}" class="sapa-subj-chip px-3 py-2 rounded-xl text-slate-700 text-xs font-bold hover:opacity-90">
-                          Edit
-                        </button>
-                        <button type="button" data-delete-asm="${a.id}" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 text-xs font-bold">
-                          Hapus
-                        </button>
+
+                      <div class="sapa-pkt-body">
+                        <div class="space-y-2">
+                          <div>
+                            <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate" title="${escapeHtml(a.mata_pelajaran)}">${escapeHtml(a.mata_pelajaran)}</div>
+                            <h3 class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 leading-snug mt-0.5">${escapeHtml(a.judul)}</h3>
+                          </div>
+                          <div class="text-xs text-slate-600 dark:text-slate-300 space-y-0.5">
+                            <div>Jenis: <strong class="text-slate-800 dark:text-slate-100">${escapeHtml(a.jenis_sumatif || "Sumatif")}</strong></div>
+                            <div>Kelas: <strong class="text-slate-800 dark:text-slate-100">${escapeHtml(a.kelas_target || "Semua Kelas")}</strong></div>
+                            <div>Semester ${escapeHtml(a.semester || "1")} &bull; ${escapeHtml(a.tahun_pelajaran || "2026/2027")}</div>
+                          </div>
+                          ${
+                            eff.hasSchedule
+                              ? `<div class="sapa-pkt-chip px-2.5 py-1.5 rounded-xl text-[11px] space-y-0.5">
+                                  <div class="font-bold flex items-center gap-1.5 text-blue-700 dark:text-blue-300">
+                                    <i data-lucide="calendar-clock" class="w-3.5 h-3.5"></i>
+                                    <span>Jadwal Otomatis:</span>
+                                  </div>
+                                  ${eff.startIso ? `<div>Mulai: <strong>${escapeHtml(formatScheduleShortId(eff.startIso))}</strong></div>` : ""}
+                                  ${eff.endIso ? `<div>Tutup: <strong>${escapeHtml(formatScheduleShortId(eff.endIso))}</strong></div>` : ""}
+                                </div>`
+                              : ""
+                          }
+                          <div class="flex flex-wrap gap-1.5 pt-0.5 text-[11px] font-semibold">
+                            <span class="sapa-pkt-chip px-2.5 py-0.5 rounded-lg">${qCount} Butir Soal</span>
+                            <span class="sapa-pkt-chip px-2.5 py-0.5 rounded-lg">${a.durasi || 60} Menit</span>
+                            <span class="px-2.5 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/70 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">KKTP ${a.kktp || 75}</span>
+                          </div>
+                        </div>
+
+                        <div class="flex items-center gap-2 pt-2.5 border-t border-slate-200/70 dark:border-zinc-700/70">
+                          <button type="button" data-open-asm-detail="${a.id}" class="sapa-pkt-btn-primary flex-1 py-2 rounded-xl text-xs font-bold shadow-xs">
+                            Kelola Soal
+                          </button>
+                          <button type="button" data-edit-asm="${a.id}" class="sapa-pkt-chip px-3 py-2 rounded-xl text-xs font-bold hover:opacity-90">
+                            Edit
+                          </button>
+                          <button type="button" data-delete-asm="${a.id}" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white text-xs font-bold transition">
+                            Hapus
+                          </button>
+                        </div>
                       </div>
                     </div>
                   `;
