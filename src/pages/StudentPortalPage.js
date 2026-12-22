@@ -27,6 +27,60 @@ import {
   normalizeSemester
 } from "../utils/reportKeys.js";
 
+export function isExamAnswerFilled(val) {
+  if (val === null || val === undefined) return false;
+  if (typeof val === "boolean") return true;
+  if (typeof val === "number") return !Number.isNaN(val);
+  if (Array.isArray(val)) return val.length > 0;
+  if (typeof val === "object") {
+    return Object.values(val).some((v) => v !== null && v !== undefined && String(v).trim() !== "");
+  }
+  return String(val).trim() !== "";
+}
+
+/**
+ * Menghitung ringkasan status soal secara saling eksklusif (sudahDijawab + raguRagu + belumDijawab === totalSoal).
+ */
+export function getExamAnswerSummary(questions = [], answers = {}, doubtfulMap = {}) {
+  const list = Array.isArray(questions) ? questions : [];
+  let sudahDijawab = 0;
+  let raguRagu = 0;
+  let belumDijawab = 0;
+  let raguKosong = 0;
+  const raguList = [];
+  const belumList = [];
+
+  list.forEach((q, idx) => {
+    const no = idx + 1;
+    const isDoubt = Boolean(doubtfulMap?.[q.id]);
+    const answered = isExamAnswerFilled(answers?.[q.id]);
+    if (isDoubt) {
+      raguRagu += 1;
+      raguList.push(no);
+      if (!answered) raguKosong += 1;
+    } else if (answered) {
+      sudahDijawab += 1;
+    } else {
+      belumDijawab += 1;
+      belumList.push(no);
+    }
+  });
+
+  const firstFocusIndex =
+    belumList.length > 0 ? belumList[0] - 1 : raguList.length > 0 ? raguList[0] - 1 : null;
+
+  return {
+    totalSoal: list.length,
+    sudahDijawab,
+    raguRagu,
+    belumDijawab,
+    raguKosong,
+    raguList,
+    belumList,
+    firstFocusIndex
+  };
+}
+
 let examTimerIntervalId = null;
 let examVisibilityHandler = null;
 let examBlurHandler = null;
@@ -1651,15 +1705,121 @@ function renderStudentExamModals() {
     `;
   }
 
-  if (state._submitConfirmOpen) {
+  if (state._submitConfirmOpen && state._activeExam) {
+    const ex = state._activeExam;
+    const isDark =
+      state.theme === "dark" ||
+      (typeof document !== "undefined" && document.body.classList.contains("sapa-dark"));
+    const sum = getExamAnswerSummary(ex.questions, ex.answers, ex.doubtful);
+    const hasPending = sum.belumDijawab > 0 || sum.raguRagu > 0;
+
+    const raguEmptyNote =
+      sum.raguKosong > 0
+        ? ` (termasuk <strong>${sum.raguKosong} soal ragu-ragu yang belum dipilih jawaban</strong>)`
+        : "";
+
+    let noticeHtml = "";
+    let noticeStyle = "";
+    if (sum.belumDijawab > 0 && sum.raguRagu > 0) {
+      noticeStyle = isDark
+        ? "background:#2F1E12;border:1px solid #92400E;color:#FDE68A;"
+        : "background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;";
+      noticeHtml = `Perhatian: masih ada <strong>${sum.belumDijawab} soal belum dijawab</strong>, <strong>${sum.raguRagu} soal masih ragu-ragu</strong>${raguEmptyNote}, dan <strong>${sum.sudahDijawab} soal sudah dijawab</strong>. Periksa kembali sebelum mengumpulkan.`;
+    } else if (sum.belumDijawab > 0) {
+      noticeStyle = isDark
+        ? "background:#3B181A;border:1px solid #991B1B;color:#FECACA;"
+        : "background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;";
+      noticeHtml = `Perhatian: masih ada <strong>${sum.belumDijawab} soal belum dijawab</strong> dan <strong>${sum.sudahDijawab} soal sudah dijawab</strong>. Sebaiknya lengkapi dulu sebelum mengumpulkan.`;
+    } else if (sum.raguRagu > 0) {
+      noticeStyle = isDark
+        ? "background:#33260F;border:1px solid #92400E;color:#FDE68A;"
+        : "background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;";
+      noticeHtml = `Perhatian: semua soal sudah dibuka, namun masih ada <strong>${sum.raguRagu} soal masih ragu-ragu</strong>${raguEmptyNote} dan <strong>${sum.sudahDijawab} soal sudah dijawab</strong>. Pastikan kembali jawabanmu.`;
+    } else {
+      noticeStyle = isDark
+        ? "background:#0E2D23;border:1px solid #047857;color:#A7F3D0;"
+        : "background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;";
+      noticeHtml = `Hebat! Semua <strong>${sum.sudahDijawab} soal sudah dijawab</strong> dan tidak ada soal yang ragu-ragu.`;
+    }
+
+    const cardBg = isDark ? "background:#1E293B;color:#F8FAFC;border:1px solid #334155;" : "background:#FFFFFF;color:#0F172A;border:1px solid #E2E8F0;";
+    const subColor = isDark ? "color:#CBD5E1;" : "color:#475569;";
+    const statDoneStyle = isDark ? "background:#0E2D23;color:#6EE7B7;border:1px solid #065F46;" : "background:#ECFDF5;color:#065F46;border:1px solid #A7F3D0;";
+    const statRaguStyle = isDark ? "background:#33260F;color:#FCD34D;border:1px solid #92400E;" : "background:#FFFBEB;color:#92400E;border:1px solid #FDE68A;";
+    const statBelumStyle = isDark ? "background:#3B181A;color:#FCA5A5;border:1px solid #991B1B;" : "background:#FEF2F2;color:#991B1B;border:1px solid #FECACA;";
+    const cancelBtnStyle = isDark ? "background:#334155;color:#F8FAFC;" : "background:#F1F5F9;color:#0F172A;";
+    const confirmBtnStyle = hasPending ? "background:#B45309;color:#FFFFFF;" : "background:#047857;color:#FFFFFF;";
+
+    const chipBelumStyle = isDark ? "background:#451A1D;color:#FCA5A5;border:1px solid #991B1B;" : "background:#FEE2E2;color:#991B1B;border:1px solid #FECACA;";
+    const chipRaguStyle = isDark ? "background:#422E0D;color:#FCD34D;border:1px solid #92400E;" : "background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;";
+
     html += `
-      <div class="fixed inset-0 z-[100030] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-        <div class="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
-          <h3 class="text-base font-extrabold text-[#0B192C]">Kumpulkan Jawaban Ujian?</h3>
-          <p class="text-xs sm:text-sm text-slate-600">Pastikan seluruh soal sudah diperiksa. Setelah dikumpulkan, ujian tidak dapat diulang.</p>
-          <div class="flex justify-end gap-2">
-            <button type="button" id="btn-cancel-submit-exam" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Periksa Lagi</button>
-            <button type="button" id="btn-confirm-submit-exam" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Ya, Kumpulkan</button>
+      <div id="modal-submit-confirm-backdrop" class="fixed inset-0 z-[100030] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3">
+        <div role="dialog" aria-modal="true" aria-labelledby="submit-confirm-title"
+          class="rounded-2xl max-w-md w-[calc(100%-24px)] max-h-[85vh] overflow-y-auto p-5 space-y-3.5 shadow-2xl"
+          style="${cardBg}">
+          <div class="flex items-start justify-between gap-2">
+            <h3 id="submit-confirm-title" class="text-base font-extrabold leading-snug" style="color:${isDark ? "#F8FAFC" : "#0F172A"}">Kumpulkan Jawaban Ujian?</h3>
+            <span class="text-[11px] font-bold px-2 py-0.5 rounded-md shrink-0" style="${isDark ? "background:#334155;color:#E2E8F0;" : "background:#F1F5F9;color:#334155;"}">${sum.totalSoal} Soal</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="rounded-xl p-2" style="${statDoneStyle}">
+              <div class="text-lg font-extrabold leading-tight sapa-tabular" id="submit-stat-done">${sum.sudahDijawab}</div>
+              <div class="text-[10px] font-bold mt-0.5">Sudah Dijawab</div>
+            </div>
+            <div class="rounded-xl p-2" style="${statRaguStyle}">
+              <div class="text-lg font-extrabold leading-tight sapa-tabular" id="submit-stat-ragu">${sum.raguRagu}</div>
+              <div class="text-[10px] font-bold mt-0.5">Ragu-ragu</div>
+            </div>
+            <div class="rounded-xl p-2" style="${statBelumStyle}">
+              <div class="text-lg font-extrabold leading-tight sapa-tabular" id="submit-stat-belum">${sum.belumDijawab}</div>
+              <div class="text-[10px] font-bold mt-0.5">Belum Dijawab</div>
+            </div>
+          </div>
+
+          <div id="submit-confirm-notice" class="rounded-xl p-3 text-xs leading-relaxed" style="${noticeStyle}">
+            ${noticeHtml}
+          </div>
+
+          ${
+            sum.belumList.length > 0 || sum.raguList.length > 0
+              ? `<div class="space-y-2 max-h-24 overflow-y-auto pr-1">
+                  ${
+                    sum.raguList.length > 0
+                      ? `<div class="flex flex-wrap items-center gap-1.5">
+                          <span class="text-[11px] font-bold mr-0.5" style="${subColor}">Ragu-ragu:</span>
+                          ${sum.raguList
+                            .map(
+                              (no) =>
+                                `<button type="button" data-submit-jump="${no - 1}" title="Buka Soal No. ${no}" class="px-2 py-0.5 rounded-md text-[11px] font-extrabold cursor-pointer transition hover:opacity-85" style="${chipRaguStyle}">${no}</button>`
+                            )
+                            .join("")}
+                        </div>`
+                      : ""
+                  }
+                  ${
+                    sum.belumList.length > 0
+                      ? `<div class="flex flex-wrap items-center gap-1.5">
+                          <span class="text-[11px] font-bold mr-0.5" style="${subColor}">Belum dijawab:</span>
+                          ${sum.belumList
+                            .map(
+                              (no) =>
+                                `<button type="button" data-submit-jump="${no - 1}" title="Buka Soal No. ${no}" class="px-2 py-0.5 rounded-md text-[11px] font-extrabold cursor-pointer transition hover:opacity-85" style="${chipBelumStyle}">${no}</button>`
+                            )
+                            .join("")}
+                        </div>`
+                      : ""
+                  }
+                </div>`
+              : ""
+          }
+
+          <p class="text-[11px] font-medium" style="${subColor}">Setelah dikumpulkan, ujian tidak dapat diulang.</p>
+
+          <div class="flex justify-end gap-2 pt-1">
+            <button type="button" id="btn-cancel-submit-exam" class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition hover:opacity-90" style="${cancelBtnStyle}">Periksa Lagi</button>
+            <button type="button" id="btn-confirm-submit-exam" class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition hover:opacity-90" style="${confirmBtnStyle}">Ya, Kumpulkan</button>
           </div>
         </div>
       </div>
@@ -1988,7 +2148,48 @@ export function bindStudentPortalEvents() {
   const openSubmitConfirm = () => { state._submitConfirmOpen = true; triggerRender(); };
   document.getElementById("btn-exam-finish")?.addEventListener("click", openSubmitConfirm);
   document.getElementById("btn-exam-finish-side")?.addEventListener("click", openSubmitConfirm);
-  document.getElementById("btn-cancel-submit-exam")?.addEventListener("click", () => { state._submitConfirmOpen = false; triggerRender(); });
+
+  document.querySelectorAll("[data-submit-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetIdx = Number(btn.getAttribute("data-submit-jump"));
+      state._submitConfirmOpen = false;
+      if (!Number.isNaN(targetIdx) && targetIdx >= 0 && targetIdx < ex.questions.length) {
+        ex.currentIndex = targetIdx;
+      }
+      triggerRender();
+    });
+  });
+
+  document.getElementById("btn-cancel-submit-exam")?.addEventListener("click", () => {
+    const sum = getExamAnswerSummary(ex.questions, ex.answers, ex.doubtful);
+    state._submitConfirmOpen = false;
+    if (sum.firstFocusIndex !== null && sum.firstFocusIndex >= 0 && sum.firstFocusIndex < ex.questions.length) {
+      ex.currentIndex = sum.firstFocusIndex;
+    }
+    triggerRender();
+  });
+
+  document.getElementById("modal-submit-confirm-backdrop")?.addEventListener("click", (e) => {
+    if (e.target.id === "modal-submit-confirm-backdrop") {
+      state._submitConfirmOpen = false;
+      triggerRender();
+    }
+  });
+
+  if (window.__sapaSubmitConfirmEscHandler) {
+    window.removeEventListener("keydown", window.__sapaSubmitConfirmEscHandler);
+    window.__sapaSubmitConfirmEscHandler = null;
+  }
+  if (state._submitConfirmOpen) {
+    window.__sapaSubmitConfirmEscHandler = (e) => {
+      if (e.key === "Escape" && state._submitConfirmOpen) {
+        state._submitConfirmOpen = false;
+        triggerRender();
+      }
+    };
+    window.addEventListener("keydown", window.__sapaSubmitConfirmEscHandler);
+  }
+
   document.getElementById("btn-confirm-submit-exam")?.addEventListener("click", () => finishAndSubmitActiveExam(false));
 
   document.getElementById("btn-ack-violation")?.addEventListener("click", async () => {
