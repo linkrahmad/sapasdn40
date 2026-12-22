@@ -125,16 +125,25 @@ export function renderDashboardPage() {
               </span>
             </div>
 
-            <div class="space-y-1 pt-0.5">
+            <div class="space-y-1.5 pt-0.5">
               ${(() => {
-                const welcomeText = `Selamat Datang, ${prof.nama_lengkap || "Pengguna"}`;
-                const alreadyTyped = typeof window !== "undefined" && window.__sapaWelcomeTypedText === welcomeText;
+                const rawName = String(prof.nama_lengkap || "").trim();
+                const greetingName = admin ? (rawName || "Admin") : (rawName || "Pengguna");
                 return `
-                  <h2 id="sapa-hero-welcome-title"
-                    data-typewriter-text="${escapeHtml(welcomeText)}"
-                    class="text-xl sm:text-2xl font-extrabold tracking-tight text-white min-h-[1.35em] leading-snug">
-                    <span class="sapa-tw-output">${escapeHtml(welcomeText)}</span><span class="sapa-typewriter-cursor ${alreadyTyped ? "is-done" : ""}" aria-hidden="true"></span>
-                  </h2>
+                  <div class="sapa-greeting-row">
+                    <div class="sapa-goo-badge" aria-hidden="true">
+                      <div class="sapa-goo-scale">
+                        <div class="sapa-goo-loader">
+                          <div class="sapa-goo-dot sapa-goo-dot-1"></div>
+                          <div class="sapa-goo-dot sapa-goo-dot-2"></div>
+                          <div class="sapa-goo-dot sapa-goo-dot-3"></div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="sapa-greeting-wrap">
+                      <h1 id="sapa-hero-welcome-title" class="sapa-greeting-text">Selamat Datang, <span id="sapaGreetingName">${escapeHtml(greetingName)}</span></h1>
+                    </div>
+                  </div>
                 `;
               })()}
               <p class="text-xs sm:text-sm text-blue-100/90 leading-relaxed max-w-2xl sapa-stagger-3">
@@ -811,37 +820,9 @@ export function renderDashboardPage() {
 export function bindDashboardEvents() {
   const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
-  // One-shot Typewriter motion pada judul Selamat Datang (tidak menghapus balik ke "Sel")
   if (window.__sapaTypewriterTimerId) {
     clearTimeout(window.__sapaTypewriterTimerId);
     window.__sapaTypewriterTimerId = null;
-  }
-  const twHeading = document.getElementById("sapa-hero-welcome-title");
-  if (twHeading) {
-    const fullText = twHeading.getAttribute("data-typewriter-text") || "";
-    const outEl = twHeading.querySelector(".sapa-tw-output");
-    const cursorEl = twHeading.querySelector(".sapa-typewriter-cursor");
-    if (outEl) {
-      if (reducedMotion || window.__sapaWelcomeTypedText === fullText) {
-        outEl.textContent = fullText;
-        if (cursorEl) cursorEl.classList.add("is-done");
-      } else {
-        let idx = 0;
-        outEl.textContent = "";
-        const stepOnce = () => {
-          if (!document.body.contains(outEl)) return;
-          idx = Math.min(fullText.length, idx + 1);
-          outEl.textContent = fullText.slice(0, idx);
-          if (idx < fullText.length) {
-            window.__sapaTypewriterTimerId = setTimeout(stepOnce, 36);
-          } else {
-            window.__sapaWelcomeTypedText = fullText;
-            if (cursorEl) cursorEl.classList.add("is-done");
-          }
-        };
-        window.__sapaTypewriterTimerId = setTimeout(stepOnce, 80);
-      }
-    }
   }
 
   const rings = document.querySelectorAll(".sapa-radial-ring[data-target-offset]");

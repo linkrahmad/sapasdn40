@@ -254,7 +254,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 
   <!-- Styles Utama -->
-  <link rel="stylesheet" href="/src/styles/main.css?v=20261222a" />
+  <link rel="stylesheet" href="/src/styles/main.css?v=20261222b" />
 </head>
 <body class="sapa-fullpage-active bg-slate-100 text-slate-900 antialiased">
   <script>
@@ -480,6 +480,14 @@
         <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9" />
         <stop offset="100%" stop-color="#ffffff" stop-opacity="0.35" />
       </linearGradient>
+      <filter id="sapa-goo-filter">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="2.2" result="blur"></feGaussianBlur>
+        <feColorMatrix
+          in="blur"
+          mode="matrix"
+          values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 21 -7"
+        ></feColorMatrix>
+      </filter>
     </defs>
   </svg>
 
