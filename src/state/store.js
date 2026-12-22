@@ -146,6 +146,11 @@ export const state = {
     ledgerClass: "",
     dashTahun: savedSchool.tahunPelajaran || "2026/2027",
     dashSemester: savedSchool.semesterAktif === "GENAP" ? "GENAP" : savedSchool.semesterAktif === "SEMUA" ? "ALL" : "GANJIL",
+    dashRecentKelas: "ALL",
+    dashRecentSemester: "ALL",
+    dashRecentMapel: "ALL",
+    dashRecentStatus: "ALL",
+    dashRecentSearch: "",
     kktpClass: "",
     kktpMapel: "",
 
