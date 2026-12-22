@@ -363,10 +363,36 @@ export async function fetchAllData(notify = false, { background = false } = {}) 
           schoolCity: d.kota || state.settings.school.schoolCity || DEFAULT_SCHOOL_IDENTITY.schoolCity,
           maxImageSizeMB: Number(d.max_image_size_mb || state.settings.school.maxImageSizeMB || 2),
           namaKepsek: d.nama_kepsek ?? state.settings.school.namaKepsek ?? "",
-          nipKepsek: d.nip_kepsek ?? state.settings.school.nipKepsek ?? ""
+          nipKepsek: d.nip_kepsek ?? state.settings.school.nipKepsek ?? "",
+          tahunPelajaran: d.tahun_pelajaran || state.settings.school.tahunPelajaran || DEFAULT_SCHOOL_IDENTITY.tahunPelajaran,
+          semesterAktif: String(d.semester_aktif || state.settings.school.semesterAktif || DEFAULT_SCHOOL_IDENTITY.semesterAktif).toUpperCase()
         };
         state.settings.maxImageSizeMB = state.settings.school.maxImageSizeMB;
         localStorage.setItem(storageKey("principal_settings_v1"), JSON.stringify(state.settings.school));
+
+        const activeTp = state.settings.school.tahunPelajaran || "2026/2027";
+        const rawSem = String(state.settings.school.semesterAktif || "GANJIL").toUpperCase();
+        const activeSemStorage = rawSem === "GENAP" ? "2 (Genap)" : "1 (Ganjil)";
+        const activeDashSem = rawSem === "GENAP" ? "GENAP" : rawSem === "SEMUA" ? "ALL" : "GANJIL";
+        const touched = state._periodFilterTouched || {};
+        if (!touched.dash) {
+          state.filters.dashTahun = activeTp;
+          state.filters.dashSemester = activeDashSem;
+        }
+        if (!touched.report) {
+          state.filters.reportTahun = activeTp;
+          state.filters.reportSemester = activeSemStorage;
+        }
+        if (!touched.ledger) {
+          state.filters.ledgerTahun = activeTp;
+          state.filters.ledgerSemester = activeSemStorage;
+        }
+        if (!touched.sas) {
+          state.filters.sasTahunPelajaran = activeTp;
+          state.filters.sasSemester = activeSemStorage;
+          state.filters.rekapTahunPelajaran = activeTp;
+          state.filters.rekapSemester = activeSemStorage;
+        }
         if (d.kktp_per_kelas_json && typeof d.kktp_per_kelas_json === "object") {
           state.settings.classKktp = { ...(state.settings.classKktp || {}), ...d.kktp_per_kelas_json };
           localStorage.setItem(storageKey("class_kktp_settings_v1"), JSON.stringify(state.settings.classKktp));

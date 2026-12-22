@@ -30,7 +30,9 @@ export const DEFAULT_SCHOOL_IDENTITY = {
   schoolCity: "Banda Aceh",
   maxImageSizeMB: 2,
   namaKepsek: "",
-  nipKepsek: ""
+  nipKepsek: "",
+  tahunPelajaran: "2026/2027",
+  semesterAktif: "GANJIL"
 };
 
 export const COPYRIGHT_TEXT = "© 2026 SAPA — Rahmad, S.Pd.";

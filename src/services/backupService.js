@@ -64,7 +64,7 @@ const RESTORE_COLUMN_ALLOWLIST = {
   ]),
   school_settings: new Set([
     "id", "gov_line1", "gov_line2", "nama_sekolah", "alamat_sekolah", "kota",
-    "max_image_size_mb", "nama_kepsek", "nip_kepsek", "kktp_per_kelas_json", "updated_at"
+    "max_image_size_mb", "nama_kepsek", "nip_kepsek", "tahun_pelajaran", "semester_aktif", "kktp_per_kelas_json", "updated_at"
   ]),
   teacher_administrations: new Set([
     "id", "teacher_id", "owner_guru_id", "teacher_name", "judul", "jenis_dokumen", "mata_pelajaran",
@@ -332,6 +332,8 @@ export async function buildBackupPayload(selectedModuleKeys, backupType = "full"
         max_image_size_mb: Number(school.maxImageSizeMB || 2),
         nama_kepsek: school.namaKepsek || "",
         nip_kepsek: school.nipKepsek || "",
+        tahun_pelajaran: school.tahunPelajaran || DEFAULT_SCHOOL_IDENTITY.tahunPelajaran,
+        semester_aktif: school.semesterAktif || DEFAULT_SCHOOL_IDENTITY.semesterAktif,
         kktp_per_kelas_json: state.settings?.classKktp || {}
       },
       class_kktp: state.settings?.classKktp || {},

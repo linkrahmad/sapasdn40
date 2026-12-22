@@ -1,5 +1,6 @@
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, formatIndonesianFullDate, getTodayIso, getTeacherExtraProfile } from "../utils/formatters.js";
+import { normalizeTahunPelajaran, normalizeSemester, derivePeriodFromDate, getEffectivePrintPeriod } from "../utils/reportKeys.js";
 import { isAdminUser, getAllowedClasses, getAllowedSubjects, getAllowedAssessmentsForStaff, isStudentActive } from "../utils/permissions.js";
 import { navigateTo } from "../router/navigation.js";
 import { getOnlineHistoryMap, sendAdminAccountControl } from "../services/authService.js";
@@ -40,13 +41,64 @@ export function renderDashboardPage() {
   ).length;
 
   const allowedAsms = getAllowedAssessmentsForStaff();
-  const activeAsms = allowedAsms.filter((a) => a.is_active);
-  const allowedAsmIds = new Set(allowedAsms.map((a) => String(a.id)));
+  const schoolEff = getEffectivePrintPeriod(state.settings.school);
+  const dashTahunRaw = state.filters.dashTahun || schoolEff.tahunPelajaran || "2026/2027";
+  const dashTahun = dashTahunRaw === "ALL" ? "ALL" : normalizeTahunPelajaran(dashTahunRaw);
+  const dashSemRaw = String(state.filters.dashSemester || schoolEff.semesterCode || "GANJIL").toUpperCase();
+  const dashSemester = dashSemRaw === "ALL" || dashSemRaw === "SEMUA" ? "ALL" : dashSemRaw === "GENAP" ? "GENAP" : "GANJIL";
+
+  const matchesDashPeriod = (recTahun, recSem, fallbackDate) => {
+    const derived = derivePeriodFromDate(fallbackDate);
+    const tp = recTahun ? normalizeTahunPelajaran(recTahun) : derived?.tahunPelajaran || "";
+    const sem = recSem ? normalizeSemester(recSem) : derived?.semesterCode || "";
+    if (dashTahun !== "ALL" && tp !== dashTahun) return false;
+    if (dashSemester !== "ALL" && sem !== dashSemester) return false;
+    return true;
+  };
+
+  const filteredAsms = allowedAsms.filter((a) => matchesDashPeriod(a.tahun_pelajaran, a.semester, a.created_at));
+  const activeAsms = filteredAsms.filter((a) => a.is_active);
+  const filteredAsmIds = new Set(filteredAsms.map((a) => String(a.id)));
   const completedSessions = state.data.exam_sessions.filter(
-    (s) => s.status === "selesai" && allowedAsmIds.has(String(s.assessment_id))
+    (s) => s.status === "selesai" && filteredAsmIds.has(String(s.assessment_id))
   ).length;
 
-  const activeYearLabel = allowedAsms[0]?.tahun_pelajaran || "2026/2027";
+  const todayPeriod = derivePeriodFromDate(todayIso) || schoolEff;
+  const coversToday =
+    (dashTahun === "ALL" || dashTahun === schoolEff.tahunPelajaran || dashTahun === todayPeriod.tahunPelajaran) &&
+    (dashSemester === "ALL" || dashSemester === schoolEff.semesterCode || dashSemester === todayPeriod.semesterCode);
+
+  let attCount = todayPresentCount;
+  let attPct = studentsCount > 0 ? Math.min(100, Math.round((todayPresentCount / studentsCount) * 100)) : 0;
+  let attKpiTitle = "Hadir Hari Ini";
+  let attKpiSub = "Murid hadir";
+  let attRadialTitle = "Kehadiran Hari Ini";
+  let attRadialSub = `${todayPresentCount} dari ${studentsCount} murid`;
+  let attTooltip = `Kehadiran hari ini: ${todayPresentCount} dari ${studentsCount} murid (${attPct}%)`;
+
+  if (!coversToday) {
+    const periodAttRows = state.data.attendance.filter(
+      (a) =>
+        (allowedStudentIds.has(String(a.student_id)) || allowedClasses.includes(a.kelas)) &&
+        matchesDashPeriod(a.tahun_pelajaran, a.semester, a.tanggal || a.created_at)
+    );
+    const periodPresent = periodAttRows.filter((a) => String(a.status || "").toUpperCase() === "H").length;
+    attCount = periodPresent;
+    attPct = periodAttRows.length > 0 ? Math.min(100, Math.round((periodPresent / periodAttRows.length) * 100)) : 0;
+    attKpiTitle = "Kehadiran Periode";
+    attKpiSub = periodAttRows.length > 0 ? "Kehadiran tercatat" : "Di luar hari ini";
+    attRadialTitle = "Kehadiran Periode";
+    attRadialSub = periodAttRows.length > 0 ? `${periodPresent} dari ${periodAttRows.length} entri` : "Di luar hari ini";
+    attTooltip = periodAttRows.length > 0 ? `Kehadiran periode: ${periodPresent} dari ${periodAttRows.length} entri (${attPct}%)` : "Tidak ada data kehadiran pada periode ini";
+  }
+
+  const activeYearPill = dashTahun === "ALL" ? "Semua Tahun" : `Tahun Pelajaran ${dashTahun}`;
+  const activeSemPill =
+    dashSemester === "ALL"
+      ? "Semua Semester"
+      : dashSemester === "GENAP"
+      ? "Semester Genap"
+      : "Semester Ganjil";
   const todayFormatted = formatIndonesianFullDate(new Date());
 
   return `
@@ -63,7 +115,10 @@ export function renderDashboardPage() {
                 ${escapeHtml(schoolName)}
               </span>
               <span class="sapa-badge-nowrap px-3 py-1 rounded-full bg-blue-500/25 border border-blue-300/30 text-blue-100 text-[11px] font-semibold backdrop-blur-xs">
-                Tahun Pelajaran ${escapeHtml(activeYearLabel)}
+                ${escapeHtml(activeYearPill)}
+              </span>
+              <span class="sapa-badge-nowrap px-3 py-1 rounded-full bg-indigo-500/25 border border-indigo-300/30 text-indigo-100 text-[11px] font-semibold backdrop-blur-xs">
+                ${escapeHtml(activeSemPill)}
               </span>
               <span class="sapa-badge-nowrap px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-300/30 text-emerald-200 text-[11px] font-semibold backdrop-blur-xs">
                 ${escapeHtml(todayFormatted)}
@@ -73,11 +128,12 @@ export function renderDashboardPage() {
             <div class="space-y-1 pt-0.5">
               ${(() => {
                 const welcomeText = `Selamat Datang, ${prof.nama_lengkap || "Pengguna"}`;
+                const alreadyTyped = typeof window !== "undefined" && window.__sapaWelcomeTypedText === welcomeText;
                 return `
                   <h2 id="sapa-hero-welcome-title"
                     data-typewriter-text="${escapeHtml(welcomeText)}"
                     class="text-xl sm:text-2xl font-extrabold tracking-tight text-white min-h-[1.35em] leading-snug">
-                    <span class="sapa-tw-output"></span><span class="sapa-typewriter-cursor" aria-hidden="true"></span>
+                    <span class="sapa-tw-output">${escapeHtml(welcomeText)}</span><span class="sapa-typewriter-cursor ${alreadyTyped ? "is-done" : ""}" aria-hidden="true"></span>
                   </h2>
                 `;
               })()}
@@ -113,10 +169,9 @@ export function renderDashboardPage() {
 
       <!-- BARIS BENTO GRID 2 KOLOM: KIRI 3x2 KARTU METRIK + KANAN 3 DIAGRAM RADIAL -->
       ${(() => {
-        const attPct = studentsCount > 0 ? Math.min(100, Math.round((todayPresentCount / studentsCount) * 100)) : 0;
-        const activeAsmPct = allowedAsms.length > 0 ? Math.min(100, Math.round((activeAsms.length / allowedAsms.length) * 100)) : 0;
-        const totalTargetSessions = Math.max(1, studentsCount * Math.max(1, activeAsms.length));
-        const donePct = studentsCount > 0 && activeAsms.length > 0 ? Math.min(100, Math.round((completedSessions / totalTargetSessions) * 100)) : 0;
+        const activeAsmPct = filteredAsms.length > 0 ? Math.min(100, Math.round((activeAsms.length / filteredAsms.length) * 100)) : 0;
+        const totalTargetSessions = studentsCount * activeAsms.length;
+        const donePct = totalTargetSessions > 0 ? Math.min(100, Math.round((completedSessions / totalTargetSessions) * 100)) : 0;
         const ringCirc = 2 * Math.PI * 38;
         const renderRadialGauge = ({ id, title, pct, subtext, gradStart, gradEnd, textCls, boxCls, tooltip }) => {
           const targetOffset = ringCirc * (1 - pct / 100);
@@ -159,7 +214,7 @@ export function renderDashboardPage() {
                 <div class="flex flex-col justify-between min-w-0 h-full space-y-1">
                   <div class="text-xs font-semibold text-slate-700 leading-snug">Kelas Kewenangan</div>
                   <div class="text-2xl font-extrabold text-indigo-700 sapa-kpi-num sapa-tabular leading-none">${allowedClasses.length}</div>
-                  <div class="text-[11px] text-slate-500 font-medium leading-tight">Rombel aktif</div>
+                  <div class="text-[11px] text-slate-500 font-medium leading-tight">${coversToday ? "Rombel aktif" : "Master aktif"}</div>
                 </div>
                 <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
                   <i data-lucide="school" class="w-4 h-4"></i>
@@ -170,7 +225,7 @@ export function renderDashboardPage() {
                 <div class="flex flex-col justify-between min-w-0 h-full space-y-1">
                   <div class="text-xs font-semibold text-slate-700 leading-snug">Mata Pelajaran</div>
                   <div class="text-2xl font-extrabold text-cyan-700 sapa-kpi-num sapa-tabular leading-none">${allowedSubjects.length}</div>
-                  <div class="text-[11px] text-slate-500 font-medium leading-tight">Mapel diampu</div>
+                  <div class="text-[11px] text-slate-500 font-medium leading-tight">${coversToday ? "Mapel diampu" : "Master aktif"}</div>
                 </div>
                 <div class="w-9 h-9 rounded-xl bg-cyan-600 text-white flex items-center justify-center shrink-0 shadow-xs">
                   <i data-lucide="book-open" class="w-4 h-4"></i>
@@ -181,7 +236,7 @@ export function renderDashboardPage() {
                 <div class="flex flex-col justify-between min-w-0 h-full space-y-1">
                   <div class="text-xs font-semibold text-slate-700 leading-snug">Total Murid</div>
                   <div class="text-2xl font-extrabold text-violet-700 sapa-kpi-num sapa-tabular leading-none">${studentsCount}</div>
-                  <div class="text-[11px] text-slate-500 font-medium leading-tight">Murid</div>
+                  <div class="text-[11px] text-slate-500 font-medium leading-tight">${coversToday ? "Murid" : "Master aktif"}</div>
                 </div>
                 <div class="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0 shadow-xs">
                   <i data-lucide="users" class="w-4 h-4"></i>
@@ -190,9 +245,9 @@ export function renderDashboardPage() {
 
               <div class="sapa-kpi-card sapa-kpi-emerald rounded-2xl p-3.5 border shadow-xs sapa-card-3d flex items-center justify-between gap-2.5 h-full">
                 <div class="flex flex-col justify-between min-w-0 h-full space-y-1">
-                  <div class="text-xs font-semibold text-slate-700 leading-snug">Hadir Hari Ini</div>
-                  <div class="text-2xl font-extrabold text-emerald-700 sapa-kpi-num sapa-tabular leading-none">${todayPresentCount}</div>
-                  <div class="text-[11px] text-slate-500 font-medium leading-tight">Murid hadir</div>
+                  <div class="text-xs font-semibold text-slate-700 leading-snug">${escapeHtml(attKpiTitle)}</div>
+                  <div class="text-2xl font-extrabold text-emerald-700 sapa-kpi-num sapa-tabular leading-none">${attCount}</div>
+                  <div class="text-[11px] text-slate-500 font-medium leading-tight">${escapeHtml(attKpiSub)}</div>
                 </div>
                 <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
                   <i data-lucide="calendar-check" class="w-4 h-4"></i>
@@ -202,7 +257,7 @@ export function renderDashboardPage() {
               <div class="sapa-kpi-card sapa-kpi-amber rounded-2xl p-3.5 border shadow-xs sapa-card-3d flex items-center justify-between gap-2.5 h-full">
                 <div class="flex flex-col justify-between min-w-0 h-full space-y-1">
                   <div class="text-xs font-semibold text-slate-700 leading-snug">Paket Asesmen</div>
-                  <div class="text-2xl font-extrabold text-amber-700 sapa-kpi-num sapa-tabular leading-none">${allowedAsms.length}</div>
+                  <div class="text-2xl font-extrabold text-amber-700 sapa-kpi-num sapa-tabular leading-none">${filteredAsms.length}</div>
                   <div class="text-[11px] text-slate-500 font-medium leading-tight">${activeAsms.length} aktif</div>
                 </div>
                 <div class="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -237,20 +292,20 @@ export function renderDashboardPage() {
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1 items-stretch">
                 ${renderRadialGauge({
                   id: "sapaGradAtt",
-                  title: "Kehadiran Hari Ini",
+                  title: attRadialTitle,
                   pct: attPct,
-                  subtext: `${todayPresentCount} dari ${studentsCount} murid`,
+                  subtext: attRadialSub,
                   gradStart: "#2563EB",
                   gradEnd: "#6366F1",
                   textCls: "text-indigo-700 sapa-kpi-num",
                   boxCls: "bg-indigo-50/70 border-indigo-200/80",
-                  tooltip: `Kehadiran hari ini: ${todayPresentCount} dari ${studentsCount} murid (${attPct}%)`
+                  tooltip: attTooltip
                 })}
                 ${renderRadialGauge({
                   id: "sapaGradAsm",
                   title: "Kesiapan Asesmen",
                   pct: activeAsmPct,
-                  subtext: `${activeAsms.length} dari ${allowedAsms.length} paket`,
+                  subtext: `${activeAsms.length} dari ${filteredAsms.length} paket`,
                   gradStart: "#0284C7",
                   gradEnd: "#22D3EE",
                   textCls: "text-cyan-700 sapa-kpi-num",
@@ -756,7 +811,7 @@ export function renderDashboardPage() {
 export function bindDashboardEvents() {
   const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
-  // Continuous Looping Typewriter motion pada judul Selamat Datang
+  // One-shot Typewriter motion pada judul Selamat Datang (tidak menghapus balik ke "Sel")
   if (window.__sapaTypewriterTimerId) {
     clearTimeout(window.__sapaTypewriterTimerId);
     window.__sapaTypewriterTimerId = null;
@@ -767,35 +822,24 @@ export function bindDashboardEvents() {
     const outEl = twHeading.querySelector(".sapa-tw-output");
     const cursorEl = twHeading.querySelector(".sapa-typewriter-cursor");
     if (outEl) {
-      if (reducedMotion) {
+      if (reducedMotion || window.__sapaWelcomeTypedText === fullText) {
         outEl.textContent = fullText;
         if (cursorEl) cursorEl.classList.add("is-done");
       } else {
         let idx = 0;
-        let isDeleting = false;
-        const stepLoop = () => {
+        outEl.textContent = "";
+        const stepOnce = () => {
           if (!document.body.contains(outEl)) return;
-          if (!isDeleting) {
-            idx = Math.min(fullText.length, idx + 1);
-            outEl.textContent = fullText.slice(0, idx);
-            if (idx < fullText.length) {
-              window.__sapaTypewriterTimerId = setTimeout(stepLoop, 45);
-            } else {
-              isDeleting = true;
-              window.__sapaTypewriterTimerId = setTimeout(stepLoop, 2700);
-            }
+          idx = Math.min(fullText.length, idx + 1);
+          outEl.textContent = fullText.slice(0, idx);
+          if (idx < fullText.length) {
+            window.__sapaTypewriterTimerId = setTimeout(stepOnce, 36);
           } else {
-            idx = Math.max(0, idx - 1);
-            outEl.textContent = fullText.slice(0, idx);
-            if (idx > 0) {
-              window.__sapaTypewriterTimerId = setTimeout(stepLoop, 25);
-            } else {
-              isDeleting = false;
-              window.__sapaTypewriterTimerId = setTimeout(stepLoop, 500);
-            }
+            window.__sapaWelcomeTypedText = fullText;
+            if (cursorEl) cursorEl.classList.add("is-done");
           }
         };
-        window.__sapaTypewriterTimerId = setTimeout(stepLoop, 120);
+        window.__sapaTypewriterTimerId = setTimeout(stepOnce, 80);
       }
     }
   }

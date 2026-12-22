@@ -776,6 +776,7 @@ export function bindStudentReportEvents(opts = {}) {
       return;
     }
     state.filters.reportTahun = e.target.value;
+    if (state._periodFilterTouched) state._periodFilterTouched.report = true;
     ui.draftConfig = null;
     ui.dirty = false;
     triggerRender();
@@ -787,6 +788,7 @@ export function bindStudentReportEvents(opts = {}) {
       return;
     }
     state.filters.reportSemester = e.target.value;
+    if (state._periodFilterTouched) state._periodFilterTouched.report = true;
     ui.draftConfig = null;
     ui.dirty = false;
     triggerRender();

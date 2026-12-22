@@ -19,6 +19,7 @@ import { getAllowedClasses, getAllowedSubjects, getAllowedAssessmentsForStaff, g
 import { parseStructuredOptions } from "../utils/scoring.js";
 import { downloadQuestionTemplate, parseImportedQuestionsFile } from "../utils/questionImport.js";
 import { getClassKktpConfig } from "../utils/sasRekap.js";
+import { getEffectivePrintPeriod } from "../utils/reportKeys.js";
 import { fetchAllData } from "../services/dataService.js";
 import { uploadImageToStorage } from "../services/imageService.js";
 import { exportQuestionsExcel } from "../services/exportService.js";
@@ -1060,6 +1061,7 @@ export function bindAssessmentsEvents() {
     const defKelas = allowedClasses[0] || "";
     const autoKktp = getClassKktpConfig(defKelas, defMapel).kktp || 75;
     const activeJenis = getActiveSubmenuJenis() || "Sumatif Lingkup Materi";
+    const effPeriod = getEffectivePrintPeriod(state.settings.school);
     state.modals.assessmentModal = {
       open: true,
       editId: null,
@@ -1069,8 +1071,8 @@ export function bindAssessmentsEvents() {
       judul: "",
       selectedClasses: [],
       allClassesSelected: true,
-      semester: "1 (Ganjil)",
-      tahunPelajaran: "2026/2027",
+      semester: effPeriod.semesterStorage,
+      tahunPelajaran: effPeriod.tahunPelajaran,
       durasi: 60,
       kktp: autoKktp,
       isActive: true,

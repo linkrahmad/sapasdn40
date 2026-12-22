@@ -88,6 +88,95 @@ export function toStorageSemester(val) {
   return normalizeSemester(val) === "GENAP" ? "2 (Genap)" : "1 (Ganjil)";
 }
 
+/**
+ * Validasi format Tahun Pelajaran YYYY/YYYY dengan tahun kedua = tahun pertama + 1.
+ */
+export function isValidTahunPelajaranFormat(val) {
+  const m = String(val || "").trim().match(/^(\d{4})\/(\d{4})$/);
+  if (!m) return false;
+  const y1 = Number(m[1]);
+  const y2 = Number(m[2]);
+  return Number.isInteger(y1) && Number.isInteger(y2) && y2 === y1 + 1 && y1 >= 2000 && y1 <= 2100;
+}
+
+/**
+ * Menentukan semester kalender (Jul-Des = GANJIL, Jan-Jun = GENAP).
+ */
+export function getCalendarSemester(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return "GANJIL";
+  return d.getMonth() >= 6 ? "GANJIL" : "GENAP";
+}
+
+/**
+ * Menurunkan Tahun Pelajaran & Semester dari tanggal record lama (Jul-Des = Y/(Y+1) GANJIL, Jan-Jun = (Y-1)/Y GENAP).
+ */
+export function derivePeriodFromDate(dateInput) {
+  if (!dateInput) return null;
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  if (m >= 6) {
+    return { tahunPelajaran: `${y}/${y + 1}`, semesterCode: "GANJIL" };
+  }
+  return { tahunPelajaran: `${y - 1}/${y}`, semesterCode: "GENAP" };
+}
+
+/**
+ * Mengambil periode efektif dari Identitas Sekolah untuk dokumen cetak & default pembuatan data baru.
+ * Tidak pernah mengembalikan "SEMUA" untuk dokumen cetak resmi.
+ */
+export function getEffectivePrintPeriod(school = {}) {
+  const tahunPelajaran = normalizeTahunPelajaran(school?.tahunPelajaran || "2026/2027");
+  const rawSem = String(school?.semesterAktif || "GANJIL").trim().toUpperCase();
+  const semesterCode = rawSem === "SEMUA" || rawSem === "ALL" ? getCalendarSemester() : normalizeSemester(rawSem);
+  return {
+    tahunPelajaran,
+    semesterCode,
+    semesterLabel: semesterCode === "GENAP" ? "Genap" : "Ganjil",
+    semesterStorage: semesterCode === "GENAP" ? "2 (Genap)" : "1 (Ganjil)"
+  };
+}
+
+/**
+ * Mengumpulkan daftar Tahun Pelajaran dinamis: (tahun_sekarang - 1) s.d. (tahun_sekarang + 6)
+ * ditambah seluruh tahun unik yang tercatat di data SAPA.
+ */
+export function collectDynamicAcademicYears({
+  assessments = [],
+  administrations = [],
+  attendance = [],
+  reportConfigs = [],
+  ledgerConfigs = [],
+  schoolSettings = {}
+} = {}) {
+  const yearSet = new Set();
+  const nowYear = new Date().getFullYear();
+  const minStart = Math.min(2025, nowYear - 1);
+  const maxStart = Math.max(2028, nowYear + 6);
+  for (let y = minStart; y <= maxStart; y++) {
+    yearSet.add(`${y}/${y + 1}`);
+  }
+  const addIfValid = (val) => {
+    const clean = String(val || "").trim().replace(/\s*[-/]\s*/g, "/");
+    if (isValidTahunPelajaranFormat(clean)) yearSet.add(clean);
+  };
+  addIfValid(schoolSettings?.tahunPelajaran);
+  (assessments || []).forEach((a) => addIfValid(a?.tahun_pelajaran));
+  (administrations || []).forEach((d) => addIfValid(d?.tahun_pelajaran));
+  (reportConfigs || []).forEach((c) => addIfValid(c?.tahun_pelajaran));
+  (ledgerConfigs || []).forEach((c) => addIfValid(c?.tahun_pelajaran));
+  (attendance || []).forEach((att) => {
+    if (att?.tahun_pelajaran) addIfValid(att.tahun_pelajaran);
+    else if (att?.tanggal) {
+      const der = derivePeriodFromDate(att.tanggal);
+      if (der?.tahunPelajaran) yearSet.add(der.tahunPelajaran);
+    }
+  });
+  return Array.from(yearSet).sort((a, b) => a.localeCompare(b));
+}
+
 const ROMAN_TO_GRADE = {
   VI: "6",
   IV: "4",

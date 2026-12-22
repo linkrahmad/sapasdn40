@@ -634,8 +634,8 @@ export function bindRekapEvents() {
 
   // SAS Events
   document.getElementById("sas-filter-class")?.addEventListener("change", (e) => { state.filters.sasClass = e.target.value; triggerRender(); });
-  document.getElementById("sas-filter-semester")?.addEventListener("change", (e) => { state.filters.sasSemester = e.target.value; triggerRender(); });
-  document.getElementById("sas-filter-tahun")?.addEventListener("change", (e) => { state.filters.sasTahunPelajaran = e.target.value; triggerRender(); });
+  document.getElementById("sas-filter-semester")?.addEventListener("change", (e) => { state.filters.sasSemester = e.target.value; if (state._periodFilterTouched) state._periodFilterTouched.sas = true; triggerRender(); });
+  document.getElementById("sas-filter-tahun")?.addEventListener("change", (e) => { state.filters.sasTahunPelajaran = e.target.value; if (state._periodFilterTouched) state._periodFilterTouched.sas = true; triggerRender(); });
   document.getElementById("btn-sas-tampilkan")?.addEventListener("click", () => {
     triggerRender();
     showToast("Rekap Nilai Sumatif Akhir Semester diperbarui.", "success");

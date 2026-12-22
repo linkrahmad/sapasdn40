@@ -1,6 +1,7 @@
 import { COPYRIGHT_TEXT, storageKey } from "../lib/config.js";
 import { state, triggerRender } from "../state/store.js";
-import { escapeHtml, renderSapaLogoBadge, getProfileInitials, getTeacherExtraProfile } from "../utils/formatters.js";
+import { escapeHtml, renderSapaLogoBadge, getProfileInitials, getTeacherExtraProfile, showToast } from "../utils/formatters.js";
+import { collectDynamicAcademicYears, isValidTahunPelajaranFormat, normalizeTahunPelajaran } from "../utils/reportKeys.js";
 import { isAdminUser, isKepalaSekolah } from "../utils/permissions.js";
 import { getNavItemsForProfile, resolveActiveNavInfo, navigateTo } from "../router/navigation.js";
 import { fetchAllData } from "../services/dataService.js";
@@ -386,7 +387,42 @@ export function renderStaffShell(mainContentHtml) {
             </div>
           </div>
 
-          <div class="flex items-center gap-1.5 shrink-0">
+          <div class="flex flex-wrap items-center gap-1.5 justify-end shrink-0">
+            ${
+              state.activeMenu === "dashboard"
+                ? (() => {
+                    const dynamicYears = collectDynamicAcademicYears({
+                      assessments: state.data?.assessments,
+                      administrations: state.data?.teacher_administrations,
+                      attendance: state.data?.attendance,
+                      reportConfigs: state.data?.report_card_configs,
+                      ledgerConfigs: state.data?.report_card_ledger_configs,
+                      schoolSettings: state.settings?.school
+                    });
+                    const curTahun = state.filters.dashTahun || state.settings?.school?.tahunPelajaran || "2026/2027";
+                    if (curTahun !== "ALL" && !dynamicYears.includes(curTahun)) {
+                      dynamicYears.push(curTahun);
+                      dynamicYears.sort((a, b) => a.localeCompare(b));
+                    }
+                    const curSem = String(state.filters.dashSemester || "GANJIL").toUpperCase();
+                    const selCls = isDark
+                      ? "h-8 px-2.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                      : "h-8 px-2.5 text-xs font-medium rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-blue-500/30";
+                    return `
+                      <select id="dash-filter-tahun" aria-label="Filter Tahun Pelajaran Dashboard" title="Filter Tahun Pelajaran" class="${selCls}">
+                        <option value="ALL" ${curTahun === "ALL" ? "selected" : ""}>Semua Tahun</option>
+                        ${dynamicYears.map((y) => `<option value="${escapeHtml(y)}" ${curTahun === y ? "selected" : ""}>TP ${escapeHtml(y)}</option>`).join("")}
+                        <option value="__MANUAL__">+ Input Manual...</option>
+                      </select>
+                      <select id="dash-filter-semester" aria-label="Filter Semester Dashboard" title="Filter Semester" class="${selCls}">
+                        <option value="ALL" ${curSem === "ALL" ? "selected" : ""}>Semua Semester</option>
+                        <option value="GANJIL" ${curSem === "GANJIL" ? "selected" : ""}>Ganjil</option>
+                        <option value="GENAP" ${curSem === "GENAP" ? "selected" : ""}>Genap</option>
+                      </select>
+                    `;
+                  })()
+                : ""
+            }
             <button type="button" data-set-theme="${state.theme === "dark" ? "light" : "dark"}" aria-label="Ganti Tema Light atau Dark" title="${state.theme === "dark" ? "Beralih ke Light Mode" : "Beralih ke Dark Mode"}"
               class="h-8 px-2.5 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap">
               <i data-lucide="${state.theme === "dark" ? "sun" : "moon"}" class="w-3.5 h-3.5 ${state.theme === "dark" ? "text-amber-400" : "text-slate-700"}"></i>
@@ -526,6 +562,34 @@ export function bindStaffShellEvents() {
   window.removeEventListener("resize", window.__sapaResizeTopbar);
   window.__sapaResizeTopbar = syncTopbarHeight;
   window.addEventListener("resize", syncTopbarHeight);
+
+  document.getElementById("dash-filter-tahun")?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val === "__MANUAL__") {
+      const input = window.prompt("Masukkan Tahun Pelajaran (format YYYY/YYYY, contoh: 2028/2029):", state.filters.dashTahun !== "ALL" ? state.filters.dashTahun : "2026/2027");
+      if (input === null) {
+        e.target.value = state.filters.dashTahun || "ALL";
+        return;
+      }
+      const clean = String(input).trim().replace(/\s+/g, "");
+      if (!isValidTahunPelajaranFormat(clean)) {
+        showToast("Format Tahun Pelajaran tidak valid. Gunakan YYYY/YYYY (contoh: 2028/2029).", "error");
+        e.target.value = state.filters.dashTahun || "ALL";
+        return;
+      }
+      state.filters.dashTahun = normalizeTahunPelajaran(clean);
+    } else {
+      state.filters.dashTahun = val;
+    }
+    if (state._periodFilterTouched) state._periodFilterTouched.dash = true;
+    triggerRender();
+  });
+
+  document.getElementById("dash-filter-semester")?.addEventListener("change", (e) => {
+    state.filters.dashSemester = e.target.value;
+    if (state._periodFilterTouched) state._periodFilterTouched.dash = true;
+    triggerRender();
+  });
 
   document.querySelectorAll("[data-nav-menu]").forEach((btn) => {
     btn.addEventListener("click", () => navigateTo(btn.getAttribute("data-nav-menu")));

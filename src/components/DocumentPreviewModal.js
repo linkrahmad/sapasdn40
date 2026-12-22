@@ -24,7 +24,7 @@ import {
 import { computeSasRekapData } from "../utils/sasRekap.js";
 import { computeStudentReportData, normalizeSemesterTitle } from "../utils/reportCard.js";
 import { computeReportLedgerData } from "../utils/reportLedger.js";
-import { extractStudentNis, extractStudentNisn } from "../utils/reportKeys.js";
+import { extractStudentNis, extractStudentNisn, getEffectivePrintPeriod } from "../utils/reportKeys.js";
 import { parseStructuredOptions, evaluateQuestionScore } from "../utils/scoring.js";
 import { getAllowedClasses, isStudentActive } from "../utils/permissions.js";
 
@@ -133,9 +133,10 @@ function extractTabularDataForPreview() {
 
   if (pm.type === "teacher_admin") {
     const rows = params.rows || [];
+    const effPeriod = getEffectivePrintPeriod(state.settings.school);
     return {
       title: "LAPORAN ADMINISTRASI GURU",
-      subtitle: `Total Dokumen: ${rows.length}`,
+      subtitle: `Tahun Pelajaran ${effPeriod.tahunPelajaran} • Semester ${effPeriod.semesterLabel} | Total Dokumen: ${rows.length}`,
       headers: ["No", "Judul Dokumen", "Jenis", "Guru", "Mapel", "Kelas", "Status"],
       rows: rows.map((r, idx) => [
         idx + 1,
@@ -160,9 +161,10 @@ function extractTabularDataForPreview() {
         if (cCmp !== 0) return cCmp;
         return String(a.nama_lengkap || "").localeCompare(String(b.nama_lengkap || ""), "id");
       });
+    const effPeriod = getEffectivePrintPeriod(state.settings.school);
     return {
       title: "DAFTAR DATA MURID & KODE TOKEN",
-      subtitle: clsFilter ? `Kelas: ${clsFilter} | Total: ${students.length} Murid` : `Semua Kelas (${allowedClasses.length}) | Total: ${students.length} Murid`,
+      subtitle: `${clsFilter ? `Kelas: ${clsFilter}` : `Semua Kelas (${allowedClasses.length})`} | Tahun Pelajaran ${effPeriod.tahunPelajaran} • Semester ${effPeriod.semesterLabel} | Total: ${students.length} Murid`,
       headers: ["No", "Nama Lengkap Murid", "NISN", "NIS", "L/P", "Kelas", "Kode TOKEN", "Status"],
       rows: students.map((s, idx) => {
         const statusLabel = !isStudentActive(s) ? "Nonaktif" : s.is_blocked ? "Terblokir" : "Aktif";
@@ -195,11 +197,12 @@ export function buildDocumentPreviewSheetHtml() {
     const students = state.data.students.filter(
       (s) => allowedClasses.includes(s.kelas) && (!clsFilter || s.kelas === clsFilter)
     );
+    const effPeriod = getEffectivePrintPeriod(state.settings.school);
     return `
       <div class="doc-paper-sheet ${sizeCls}">
         ${buildOfficialKopHtml()}
         <div style="text-align:center; font-weight:bold; font-size:12pt; margin-bottom:4px;">KARTU PESERTA ASESMEN BERBASIS KOMPUTER</div>
-        <div style="text-align:center; font-size:9.5pt; margin-bottom:14px;">${clsFilter ? `Kelas: ${escapeHtml(clsFilter)}` : `Semua Kelas (${allowedClasses.length})`}</div>
+        <div style="text-align:center; font-size:9.5pt; margin-bottom:14px;">${clsFilter ? `Kelas: ${escapeHtml(clsFilter)}` : `Semua Kelas (${allowedClasses.length})`} &bull; Tahun Pelajaran ${escapeHtml(effPeriod.tahunPelajaran)} &bull; Semester ${escapeHtml(effPeriod.semesterLabel)}</div>
         <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:12px;">
           ${students
             .map((s) => {

@@ -485,6 +485,7 @@ export function bindReportLedgerEvents(opts = {}) {
       return;
     }
     state.filters.ledgerTahun = e.target.value;
+    if (state._periodFilterTouched) state._periodFilterTouched.ledger = true;
     ui.draftConfig = null;
     ui.dirty = false;
     triggerRender();
@@ -496,6 +497,7 @@ export function bindReportLedgerEvents(opts = {}) {
       return;
     }
     state.filters.ledgerSemester = e.target.value;
+    if (state._periodFilterTouched) state._periodFilterTouched.ledger = true;
     ui.draftConfig = null;
     ui.dirty = false;
     triggerRender();

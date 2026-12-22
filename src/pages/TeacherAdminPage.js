@@ -1,5 +1,6 @@
 import { ADMIN_DOC_TYPES, ADMIN_DOC_STATUSES, QUESTION_IMAGES_BUCKET } from "../lib/config.js";
 import { getSupabaseClient } from "../lib/supabase.js";
+import { getEffectivePrintPeriod } from "../utils/reportKeys.js";
 import { state, triggerRender } from "../state/store.js";
 import { escapeHtml, showToast, sanitizeUrl, getProfileInitials } from "../utils/formatters.js";
 import {
@@ -846,6 +847,7 @@ export function bindTeacherAdminEvents() {
   // Add / Edit Doc
   document.getElementById("btn-open-add-admdoc")?.addEventListener("click", () => {
     if (kepsek) return;
+    const effPeriod = getEffectivePrintPeriod(state.settings.school);
     state.modals.adminDocModal = {
       open: true,
       editId: null,
@@ -854,8 +856,8 @@ export function bindTeacherAdminEvents() {
       customJenis: "",
       mapel: "",
       kelas: "",
-      semester: "1 (Ganjil)",
-      tahunPelajaran: "2026/2027",
+      semester: effPeriod.semesterStorage,
+      tahunPelajaran: effPeriod.tahunPelajaran,
       status: "Draft",
       isSchoolWide: false,
       catatan: "",
